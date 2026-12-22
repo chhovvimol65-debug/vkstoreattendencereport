@@ -160,6 +160,7 @@ export const PayrollHistoryView: React.FC<PayrollHistoryViewProps> = ({
         rows: bucket.summary.rows,
         totalBase: bucket.summary.totalBase,
         totalAllowancesOt: bucket.summary.totalAllowancesOt,
+        totalLateDeductions: bucket.summary.totalLateDeductions,
         totalGross: bucket.summary.totalGross,
         totalDeductions: bucket.summary.totalDeductions,
         totalNet: bucket.summary.totalNet,
@@ -332,7 +333,8 @@ export const PayrollHistoryView: React.FC<PayrollHistoryViewProps> = ({
                     <th className="py-4 px-3 text-center">ថ្ងៃធ្វើការ</th>
                     <th className="py-4 px-3.5 text-right">ប្រាក់បៀវត្សរ៍គោល</th>
                     <th className="py-4 px-3.5 text-right">បន្ថែម / OT</th>
-                    <th className="py-4 px-3.5 text-right">ការកាត់ប្រាក់</th>
+                    <th className="py-4 px-3.5 text-right">កាត់មកយឺត</th>
+                    <th className="py-4 px-3.5 text-right">ការកាត់ប្រាក់សរុប</th>
                     <th className="py-4 px-3.5 text-right">ប្រាក់ខែសរុប (Gross)</th>
                     <th className="py-4 px-3.5 text-right">ប្រាក់ខែសុទ្ធ (Net)</th>
                     <th className="py-4 px-3 text-center">Payslip</th>
@@ -363,6 +365,14 @@ export const PayrollHistoryView: React.FC<PayrollHistoryViewProps> = ({
                         <td className="py-3.5 px-3.5 text-right font-mono tabular-nums text-emerald-700 whitespace-nowrap">
                           {r.allowances_ot > 0 ? `+${formatMoney(r.allowances_ot)}` : formatMoney(0)}
                         </td>
+                        <td className="py-3.5 px-3.5 text-right font-mono tabular-nums text-amber-800 whitespace-nowrap">
+                          {r.late_deduction > 0 ? `-${formatMoney(r.late_deduction)}` : formatMoney(0)}
+                          {r.late_minutes_total > 0 && (
+                            <span className="block text-[12px] text-slate-500">
+                              {r.late_minutes_total} នាទី
+                            </span>
+                          )}
+                        </td>
                         <td className="py-3.5 px-3.5 text-right font-mono tabular-nums text-rose-700 whitespace-nowrap">
                           {r.deductions_total > 0
                             ? `-${formatMoney(r.deductions_total)}`
@@ -390,7 +400,7 @@ export const PayrollHistoryView: React.FC<PayrollHistoryViewProps> = ({
                     ))
                   ) : (
                     <tr>
-                      <td colSpan={11} className="py-12 px-6 text-center text-[15px] text-slate-500">
+                      <td colSpan={12} className="py-12 px-6 text-center text-[15px] text-slate-500">
                         រកមិនឃើញបុគ្គលិកដែលត្រូវនឹងពាក្យស្វែងរក "{employeeSearch}" ទេ
                       </td>
                     </tr>
@@ -407,6 +417,9 @@ export const PayrollHistoryView: React.FC<PayrollHistoryViewProps> = ({
                       </td>
                       <td className="py-4 px-3.5 text-right font-mono tabular-nums text-emerald-700">
                         +{formatMoney(activeBucket.summary.totalAllowancesOt)}
+                      </td>
+                      <td className="py-4 px-3.5 text-right font-mono tabular-nums text-amber-800">
+                        -{formatMoney(activeBucket.summary.totalLateDeductions)}
                       </td>
                       <td className="py-4 px-3.5 text-right font-mono tabular-nums text-rose-700">
                         -{formatMoney(activeBucket.summary.totalDeductions)}
@@ -476,7 +489,8 @@ export const PayrollHistoryView: React.FC<PayrollHistoryViewProps> = ({
                 <th className="text-center">ថ្ងៃធ្វើការ</th>
                 <th className="text-right">ប្រាក់គោល</th>
                 <th className="text-right">បន្ថែម / OT</th>
-                <th className="text-right">កាត់ប្រាក់</th>
+                <th className="text-right">កាត់មកយឺត</th>
+                <th className="text-right">កាត់ប្រាក់សរុប</th>
                 <th className="text-right">សរុប (Gross)</th>
                 <th className="text-right">សុទ្ធ (Net)</th>
               </tr>
@@ -496,6 +510,9 @@ export const PayrollHistoryView: React.FC<PayrollHistoryViewProps> = ({
                   </td>
                   <td className="text-right font-mono text-emerald-700">
                     {r.allowances_ot > 0 ? `+${formatMoney(r.allowances_ot)}` : formatMoney(0)}
+                  </td>
+                  <td className="text-right font-mono text-amber-800">
+                    {r.late_deduction > 0 ? `-${formatMoney(r.late_deduction)}` : formatMoney(0)}
                   </td>
                   <td className="text-right font-mono text-rose-700">
                     {r.deductions_total > 0 ? `-${formatMoney(r.deductions_total)}` : formatMoney(0)}
@@ -519,6 +536,9 @@ export const PayrollHistoryView: React.FC<PayrollHistoryViewProps> = ({
                 </td>
                 <td className="text-right font-mono">
                   +{formatMoney(activeBucket.summary.totalAllowancesOt)}
+                </td>
+                <td className="text-right font-mono text-amber-800">
+                  -{formatMoney(activeBucket.summary.totalLateDeductions)}
                 </td>
                 <td className="text-right font-mono text-rose-700">
                   -{formatMoney(activeBucket.summary.totalDeductions)}

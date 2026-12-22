@@ -285,17 +285,29 @@ test('Group D: schedule resolution, overnight late/early, cutoff, flex evaluatio
     { isEarlyLeave: true, earlyLeaveMinutes: 30 }
   );
 
-  // 3. Multi-shift scanner state + cutoff behavior
+  // 3. Multi-shift scanner state + late warning (scan allowed until shift endTime)
   const multiMidday = resolveActiveScannerShiftState({
     empMode: 'both',
     todayRecords: [],
     shiftConfig: DEFAULT_COMPANY_SHIFT_CONFIG,
-    now: new Date(2026, 3, 6, 10, 0, 0), // 10:00 AM -> shift1 (08:00, cutoff 60m=09:00) missed, shift2 (13:00, openBefore 30m=12:30) waiting
+    now: new Date(2026, 3, 6, 10, 0, 0), // 10:00 AM -> shift1 (08:00-12:00, warning cutoff 09:00) still pending & scannable, shift2 (13:00) waiting
   });
-  assert.equal(multiMidday.slots[0].state, 'missed');
-  assert.equal(multiMidday.slots[0].lockReason, 'cutoff');
+  assert.equal(multiMidday.slots[0].state, 'pending');
+  assert.equal(multiMidday.slots[0].isPastWarningCutoff, true);
+  assert.equal(multiMidday.slots[0].lockReason, undefined);
   assert.equal(multiMidday.slots[1].state, 'waiting');
-  assert.equal(multiMidday.isWaitingForNextShift, true);
+  assert.equal(multiMidday.isWaitingForNextShift, false);
+
+  const multiAfterShift1End = resolveActiveScannerShiftState({
+    empMode: 'both',
+    todayRecords: [],
+    shiftConfig: DEFAULT_COMPANY_SHIFT_CONFIG,
+    now: new Date(2026, 3, 6, 12, 5, 0), // 12:05 PM -> shift1 ended at 12:00 -> missed ('ended'); shift2 opens at 12:30 -> waiting
+  });
+  assert.equal(multiAfterShift1End.slots[0].state, 'missed');
+  assert.equal(multiAfterShift1End.slots[0].lockReason, 'ended');
+  assert.equal(multiAfterShift1End.slots[1].state, 'waiting');
+  assert.equal(multiAfterShift1End.isWaitingForNextShift, true);
 
   // 4. Flexible shift validity & credit weight
   const flexOk = evaluateFlexibleAttendanceValidity({

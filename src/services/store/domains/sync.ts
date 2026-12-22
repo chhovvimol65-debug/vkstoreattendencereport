@@ -751,6 +751,14 @@ export async function syncFromSupabase(ctx: StoreContext): Promise<void> {
               p.calculated_salary != null ? Number(p.calculated_salary) : Number(p.base_salary) || 0,
             allowances: Number(p.allowances) || 0,
             ot_pay: Number(p.ot_pay) || 0,
+            late_minutes_total:
+              p.late_minutes_total != null
+                ? Number(p.late_minutes_total)
+                : (localPrev?.late_minutes_total ?? 0),
+            late_deduction:
+              p.late_deduction != null
+                ? Number(p.late_deduction)
+                : (localPrev?.late_deduction ?? 0),
             nssf_deduction: Number(p.nssf_deduction) || 0,
             tax_deduction: Number(p.tax_deduction) || 0,
             loan_deduction: Number(p.loan_deduction) || 0,
@@ -832,6 +840,8 @@ export async function syncFromSupabase(ctx: StoreContext): Promise<void> {
             calculated_salary: Number(h.calculated_salary) || 0,
             allowances: Number(h.allowances) || 0,
             ot_pay: Number(h.ot_pay) || 0,
+            late_minutes_total: Number(h.late_minutes_total) || 0,
+            late_deduction: Number(h.late_deduction) || 0,
             nssf_deduction: Number(h.nssf_deduction) || 0,
             tax_deduction: Number(h.tax_deduction) || 0,
             loan_deduction: Number(h.loan_deduction) || 0,

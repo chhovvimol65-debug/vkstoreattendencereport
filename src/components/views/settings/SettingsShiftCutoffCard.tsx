@@ -49,10 +49,10 @@ export const SettingsShiftCutoffCard: React.FC<SettingsShiftCutoffCardProps> = (
           </div>
           <div>
             <h3 className="text-base font-bold text-slate-900">
-              ម៉ោងវេនធ្វើការ & លក្ខខណ្ឌ Cutoff (វេនទី ១ & វេនទី ២)
+              ម៉ោងវេនធ្វើការ & លក្ខខណ្ឌកំណត់ការយឺត (វេនទី ១ & វេនទី ២)
             </h3>
             <p className="text-xs text-slate-500">
-              កំណត់ម៉ោងចូល-ចេញស្តង់ដារ នាទីអនុគ្រោះយឺត (Grace) និងកម្រិតម៉ោងស្កេនចូល
+              កំណត់ម៉ោងចូល-ចេញស្តង់ដារ នាទីអនុគ្រោះយឺត (Grace) និងនាទីព្រមានមកយឺត (ស្កេនបានរហូតដល់ចប់វេន)
             </p>
           </div>
         </div>
@@ -174,7 +174,7 @@ export const SettingsShiftCutoffCard: React.FC<SettingsShiftCutoffCardProps> = (
 
         <div>
           <label className="block text-xs font-bold text-slate-700 mb-1">
-            កម្រិតបិទស្កេនចូល (Cutoff Minutes)
+            នាទីព្រមានមកយឺត (Late Warning Minutes)
           </label>
           <input
             type="number"
@@ -190,6 +190,9 @@ export const SettingsShiftCutoffCard: React.FC<SettingsShiftCutoffCardProps> = (
               Boolean(fieldErrors.checkInCutoffMinutes)
             )}`}
           />
+          <p className="text-[11px] text-slate-500 mt-1">
+            បង្ហាញសារព្រមានមកយឺត · អនុញ្ញាតឱ្យស្កេនចូលរហូតដល់ម៉ោងចប់វេន
+          </p>
           <FormFieldError message={fieldErrors.checkInCutoffMinutes} />
         </div>
 

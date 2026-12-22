@@ -152,6 +152,8 @@ export interface PayrollItem {
   calculated_salary: number;
   allowances: number;
   ot_pay: number;
+  late_minutes_total?: number;
+  late_deduction?: number;
   nssf_deduction: number;
   tax_deduction: number;
   loan_deduction: number;
@@ -186,6 +188,8 @@ export interface PayrollArchive {
   calculated_salary: number;
   allowances: number;
   ot_pay: number;
+  late_minutes_total?: number;
+  late_deduction?: number;
   nssf_deduction?: number;
   tax_deduction?: number;
   loan_deduction: number;

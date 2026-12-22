@@ -28,6 +28,11 @@ interface ScannerWarningCardsProps {
   allowedRadius: number;
   isStaff: boolean;
   simulationMode: boolean;
+  lateCheckInWarning?: {
+    shiftName: string;
+    endTime: string;
+    lateMinutesEstimate: number;
+  } | null;
   onRetryGps: () => void;
 }
 
@@ -46,6 +51,7 @@ export const ScannerWarningCards: React.FC<ScannerWarningCardsProps> = ({
   allowedRadius,
   isStaff,
   simulationMode,
+  lateCheckInWarning,
   onRetryGps,
 }) => {
   const isOutOfRadius =
@@ -70,6 +76,20 @@ export const ScannerWarningCards: React.FC<ScannerWarningCardsProps> = ({
             <p className="text-xs text-rose-700 mt-1 leading-relaxed">
               គណនី {emp?.name || ''} ត្រូវបានចងជាមួយឧបករណ៍ «
               {emp?.bound_device_label || 'Registered Device'}»។ សូមប្រើឧបករណ៍ដើម ឬទាក់ទង Admin ដើម្បី Reset ឧបករណ៍។
+            </p>
+          </div>
+        </div>
+      )}
+
+      {lateCheckInWarning && (
+        <div className="rounded-2xl border border-amber-200 bg-amber-50 p-3.5 flex items-start gap-3">
+          <Clock className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
+          <div className="min-w-0">
+            <p className="text-xs sm:text-sm font-bold text-amber-950">
+              កំពុងស្កេនចូលយឺត · {lateCheckInWarning.shiftName} (~{lateCheckInWarning.lateMinutesEstimate} នាទី)
+            </p>
+            <p className="text-xs text-amber-800 mt-0.5 leading-relaxed">
+              ប្រព័ន្ធនៅតែអនុញ្ញាតឱ្យស្កេន Check-In រហូតដល់ម៉ោងចប់វេន ({formatClockString12h(lateCheckInWarning.endTime)}) ប៉ុន្តែនាទីយឺតក្រោយ Grace Period នឹងត្រូវគណនាកាត់ប្រាក់តាមនាទីជាក់ស្តែង (បង្គត់ឡើងទៅ 100 ៛)។
             </p>
           </div>
         </div>

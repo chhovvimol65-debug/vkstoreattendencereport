@@ -65,9 +65,11 @@ test('payrollReportBuilder maps payroll items, legacy archives, and builds histo
     ot_pay: 20_000,
     nssf_deduction: 10_000,
     tax_deduction: 5_000,
+    late_minutes_total: 12,
+    late_deduction: 600,
     loan_deduction: 100_000,
     other_deductions: 0,
-    net_salary: 1_155_000,
+    net_salary: 1_154_400,
     status: 'Finalized',
     payment_status: 'Paid',
     review_status: 'Approved',
@@ -76,7 +78,9 @@ test('payrollReportBuilder maps payroll items, legacy archives, and builds histo
   const row = mapPayrollItemToReportRow(item, posMap, '2026-04');
   assert.equal(row.daily_rate, 40_000);
   assert.equal(row.allowances_ot, 70_000);
-  assert.equal(row.deductions_total, 115_000);
+  assert.equal(row.late_minutes_total, 12);
+  assert.equal(row.late_deduction, 600);
+  assert.equal(row.deductions_total, 115_600);
   assert.equal(row.gross_salary, 1_270_000);
 
   // Legacy archive missing nssf_deduction/tax_deduction infers statutory residual cleanly
@@ -95,19 +99,23 @@ test('payrollReportBuilder maps payroll items, legacy archives, and builds histo
     calculated_salary: 1_200_000,
     allowances: 0,
     ot_pay: 0,
+    late_deduction: 500,
     loan_deduction: 0,
     other_deductions: 0,
-    net_salary: 1_180_000,
+    net_salary: 1_179_500,
     review_status: 'Approved',
     finalized_date: '2026-03-31',
     status: 'Finalized',
   };
   const archRow = mapPayrollArchiveToReportRow(legacyArchive, posMap);
-  assert.equal(archRow.deductions_total, 20_000);
+  assert.equal(archRow.late_deduction, 500);
+  assert.equal(archRow.deductions_total, 20_500);
 
   const summary = summarizeAccountingRows([row, archRow]);
+  assert.equal(summary.totalLateDeductions, 1_100);
+  assert.equal(summary.totalDeductions, 136_100);
   assert.equal(summary.totalGross, 2_470_000);
-  assert.equal(summary.totalNet, 2_335_000);
+  assert.equal(summary.totalNet, 2_333_900);
   assert.equal(summary.byDepartment.length, 1);
 
   const monthReport = buildAccountingReportForMonth({

@@ -275,6 +275,9 @@ export const PaySlipOfficialTab: React.FC<PaySlipOfficialTabProps> = ({
                     <tr>
                       <td className="py-2.5 px-4 print:py-1.5 print:px-3 text-slate-700">
                         ប្រាក់ថែមម៉ោង (Overtime Pay)
+                        <span className="block text-[11px] text-slate-400">
+                          ចេញក្រោយម៉ោងមិនគិត OT ស្វ័យប្រវត្តិ
+                        </span>
                       </td>
                       <td className="py-2.5 px-4 print:py-1.5 print:px-3 text-right font-mono tabular-nums text-emerald-700 whitespace-nowrap">
                         + {formatMoney(selectedSlip.ot_pay)}
@@ -302,6 +305,19 @@ export const PaySlipOfficialTab: React.FC<PaySlipOfficialTabProps> = ({
                 </div>
                 <table className="w-full text-xs print:text-[11.5px]">
                   <tbody className="divide-y divide-slate-100">
+                    <tr>
+                      <td className="py-2.5 px-4 print:py-1.5 print:px-3 text-slate-700">
+                        កាត់ប្រាក់មកយឺត (Late Deduction)
+                        {Number(selectedSlip.late_minutes_total) > 0 && (
+                          <span className="block text-[11px] font-mono text-amber-800">
+                            មកយឺតសរុប {selectedSlip.late_minutes_total} នាទី (បង្គត់ឡើង 100៛)
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-4 print:py-1.5 print:px-3 text-right font-mono tabular-nums text-amber-800 font-semibold whitespace-nowrap">
+                        - {formatMoney(Number(selectedSlip.late_deduction) || 0)}
+                      </td>
+                    </tr>
                     <tr>
                       <td className="py-2.5 px-4 print:py-1.5 print:px-3 text-slate-700">
                         វិភាគទាន ប.ស.ស (NSSF 2%)

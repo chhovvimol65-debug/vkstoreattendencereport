@@ -60,7 +60,8 @@ export const ScannerScheduleSidebar: React.FC<ScannerScheduleSidebarProps> = ({
           : activeShiftConfig.shift1.name;
 
   const getSlotStatusBadge = (
-    state: 'pending' | 'waiting' | 'checked_in' | 'completed' | 'missed'
+    state: 'pending' | 'waiting' | 'checked_in' | 'completed' | 'missed',
+    isPastWarningCutoff?: boolean
   ) => {
     switch (state) {
       case 'completed':
@@ -84,10 +85,15 @@ export const ScannerScheduleSidebar: React.FC<ScannerScheduleSidebarProps> = ({
           cls: 'bg-slate-100 text-slate-600 border-slate-200',
         };
       default:
-        return {
-          label: 'អាចស្កេនបាន',
-          cls: 'bg-sky-100 text-sky-800 border-sky-200',
-        };
+        return isPastWarningCutoff
+          ? {
+              label: 'យឺត · ស្កេនបាន',
+              cls: 'bg-amber-100 text-amber-800 border-amber-200',
+            }
+          : {
+              label: 'អាចស្កេនបាន',
+              cls: 'bg-sky-100 text-sky-800 border-sky-200',
+            };
     }
   };
 
@@ -155,7 +161,7 @@ export const ScannerScheduleSidebar: React.FC<ScannerScheduleSidebarProps> = ({
         ) : (
           <div className="space-y-2.5">
             {shiftState.slots.map((slot) => {
-              const badge = getSlotStatusBadge(slot.state);
+              const badge = getSlotStatusBadge(slot.state, slot.isPastWarningCutoff);
               const isSelected = slot.shiftId === targetShiftId;
               const isSelectable =
                 slot.state === 'pending' && !isCheckingOutOpenShift && !isFinished;

@@ -28,6 +28,7 @@ import {
   PayrollStep,
   PeriodErrors,
   ReviewFilter,
+  StagedDraftEditableField,
   StepDefinition,
   computeAdjustTotals,
   computeMissedShiftDates,
@@ -35,6 +36,7 @@ import {
   computePeriodTotals,
   computeQuickMonthStr,
   filterStep2Rows,
+  updateStagedDraftField,
   validateAdjustPayload,
   validatePeriodInputs,
 } from './payroll/payroll.logic';
@@ -62,6 +64,8 @@ interface PayrollViewProps {
   currentUser: CurrentUser | null;
   settings?: SystemSettings;
   onGenerate: (monthYear: string, fromDate: string, toDate: string) => void;
+  onPreviewGenerate?: (monthYear: string, fromDate: string, toDate: string) => PayrollItem[];
+  onSaveGeneratedDrafts?: (monthYear: string, drafts: PayrollItem[]) => PayrollItem[];
   onSendToEmployee: (id: string) => void;
   onSendAllToEmployees: (monthYear?: string) => number;
   onSendTelegramAlert?: (message: string) => Promise<{ success: boolean; message: string }>;
@@ -115,6 +119,8 @@ export const PayrollView: React.FC<PayrollViewProps> = ({
   currentUser,
   settings,
   onGenerate,
+  onPreviewGenerate,
+  onSaveGeneratedDrafts,
   onSendToEmployee,
   onSendAllToEmployees,
   onSendTelegramAlert,
@@ -182,6 +188,10 @@ export const PayrollView: React.FC<PayrollViewProps> = ({
   // Payslip Modal State
   const [selectedPayslip, setSelectedPayslip] = useState<PayrollItem | PayrollArchive | null>(null);
 
+  // Staging Preview Drafts (Admin edits inline before saving)
+  const [stagedDrafts, setStagedDrafts] = useState<PayrollItem[] | null>(null);
+  const [stagedMonth, setStagedMonth] = useState<string | null>(null);
+
   // Admin Adjustment Modal State
   const [adjustingItem, setAdjustingItem] = useState<PayrollItem | null>(null);
   const [adjustReason, setAdjustReason] = useState<string>('');
@@ -190,6 +200,7 @@ export const PayrollView: React.FC<PayrollViewProps> = ({
     calculated_salary: 0,
     allowances: 0,
     ot_pay: 0,
+    late_deduction: 0,
     nssf_deduction: 0,
     tax_deduction: 0,
     loan_deduction: 0,
@@ -213,6 +224,10 @@ export const PayrollView: React.FC<PayrollViewProps> = ({
   const handleMonthChange = (newMonth: string) => {
     setMonthVal(newMonth);
     setPeriodErrors({});
+    if (stagedMonth && newMonth !== stagedMonth) {
+      setStagedDrafts(null);
+      setStagedMonth(null);
+    }
     const range = computeMonthDateRange(newMonth);
     if (range) {
       setFromDate(range.fromDate);
@@ -279,7 +294,20 @@ export const PayrollView: React.FC<PayrollViewProps> = ({
     (monthPayroll.length > 0 && monthDrafts.length === 0) ||
     (monthPayroll.length === 0 && monthArchives.length > 0);
 
-  const periodTotals = useMemo(() => computePeriodTotals(monthPayroll), [monthPayroll]);
+  const activeStagedDrafts = useMemo(
+    () => (stagedDrafts && stagedMonth === monthVal ? stagedDrafts : null),
+    [stagedDrafts, stagedMonth, monthVal]
+  );
+
+  const periodTotals = useMemo(
+    () =>
+      computePeriodTotals(
+        activeStagedDrafts
+          ? [...monthFinalizedItems, ...activeStagedDrafts]
+          : monthPayroll
+      ),
+    [activeStagedDrafts, monthFinalizedItems, monthPayroll]
+  );
 
   const step2Rows = useMemo(
     () => filterStep2Rows(monthPayroll, reviewFilter, searchQuery),
@@ -354,12 +382,31 @@ export const PayrollView: React.FC<PayrollViewProps> = ({
       if (onSyncAttendanceRange) {
         await onSyncAttendanceRange(fromDate, toDate);
       }
-      onGenerate(monthVal, fromDate, toDate);
-      toast({
-        type: 'success',
-        title: `គណនាប្រាក់ខែខែ ${monthVal} រួចរាល់`,
-        message: 'សូមពិនិត្យតួលេខ ឬបន្តទៅជំហានទី ២ ដើម្បីផ្ញើ Payslip ទៅបុគ្គលិក។',
-      });
+      if (onPreviewGenerate && onSaveGeneratedDrafts) {
+        const preview = onPreviewGenerate(monthVal, fromDate, toDate);
+        if (preview.length === 0) {
+          toast({
+            type: 'info',
+            title: `គ្មានបុគ្គលិកថ្មីសម្រាប់គណនា (${monthVal})`,
+            message: 'បុគ្គលិកសកម្មទាំងអស់ត្រូវបានបិទបញ្ជី (Finalized) រួចរាល់ ឬមិនមានបុគ្គលិកសកម្មទេ។',
+          });
+          return;
+        }
+        setStagedDrafts(preview);
+        setStagedMonth(monthVal);
+        toast({
+          type: 'success',
+          title: `បានគណនាទិន្នន័យបណ្តោះអាសន្ន (${monthVal})`,
+          message: 'អ្នកអាចកែប្រែតួលេខប្រាក់ខែផ្ទាល់ក្នុងតារាង រួចចុច «រក្សាទុកប្រាក់ខែ» ដើម្បីរក្សាទុក។',
+        });
+      } else {
+        onGenerate(monthVal, fromDate, toDate);
+        toast({
+          type: 'success',
+          title: `គណនាប្រាក់ខែខែ ${monthVal} រួចរាល់`,
+          message: 'សូមពិនិត្យតួលេខ ឬបន្តទៅជំហានទី ២ ដើម្បីផ្ញើ Payslip ទៅបុគ្គលិក។',
+        });
+      }
     } catch (err: unknown) {
       toast({
         type: 'error',
@@ -368,6 +415,60 @@ export const PayrollView: React.FC<PayrollViewProps> = ({
       });
     }
   };
+
+  const handleUpdateStagedField = useCallback(
+    (empId: string, field: StagedDraftEditableField, value: number) => {
+      setStagedDrafts((prev) => {
+        if (!prev) return prev;
+        return prev.map((item) =>
+          item.emp_id === empId ? updateStagedDraftField(item, field, value) : item
+        );
+      });
+    },
+    []
+  );
+
+  const handleDiscardStagedDrafts = useCallback(async () => {
+    if (!activeStagedDrafts || activeStagedDrafts.length === 0) return;
+    const choice = await confirm({
+      tone: 'warning',
+      title: `បោះបង់ទិន្នន័យបណ្តោះអាសន្ន (${monthVal})?`,
+      message: 'ការកែប្រែប្រាក់ខែក្នុងតារាងបណ្តោះអាសន្ននឹងមិនត្រូវបានរក្សាទុកទេ។',
+      confirmText: 'បោះបង់',
+      cancelText: 'បន្តកែប្រែ',
+    });
+    if (choice !== 'confirm') return;
+    setStagedDrafts(null);
+    setStagedMonth(null);
+  }, [activeStagedDrafts, confirm, monthVal]);
+
+  const handleSaveStagedDrafts = useCallback(async () => {
+    if (!activeStagedDrafts || !onSaveGeneratedDrafts) return;
+    const stagedTotals = computePeriodTotals(activeStagedDrafts);
+    const choice = await confirm({
+      tone: 'primary',
+      title: `បញ្ជាក់ការរក្សាទុកប្រាក់ខែ (${monthVal})`,
+      message: `តើអ្នកចង់រក្សាទុកបញ្ជីប្រាក់ខែចំនួន ${activeStagedDrafts.length} នាក់ទៅក្នុងប្រព័ន្ធឥឡូវនេះមែនទេ?`,
+      details: [
+        `ចំនួនបុគ្គលិក៖ ${activeStagedDrafts.length} នាក់`,
+        `ចំណូលដុលសរុប (Gross)៖ ${formatMoney(stagedTotals.gross)}`,
+        `កាត់មកយឺតសរុប៖ -${formatMoney(stagedTotals.lateDeduction)}`,
+        `ប្រាក់ខែសុទ្ធសរុប (Net)៖ ${formatMoney(stagedTotals.net)}`,
+      ],
+      confirmText: 'រក្សាទុកប្រាក់ខែឥឡូវ',
+      cancelText: 'ត្រឡប់កែប្រែ',
+    });
+    if (choice !== 'confirm') return;
+
+    onSaveGeneratedDrafts(monthVal, activeStagedDrafts);
+    setStagedDrafts(null);
+    setStagedMonth(null);
+    toast({
+      type: 'success',
+      title: `បានរក្សាទុកប្រាក់ខែខែ ${monthVal} រួចរាល់`,
+      message: 'សូមពិនិត្យ ឬបន្តទៅជំហានទី ២ ដើម្បីផ្ញើ Payslip ទៅបុគ្គលិក។',
+    });
+  }, [activeStagedDrafts, onSaveGeneratedDrafts, confirm, monthVal, toast]);
 
   const handleSendOne = async (p: PayrollItem) => {
     const choice = await confirm({
@@ -582,6 +683,7 @@ export const PayrollView: React.FC<PayrollViewProps> = ({
         rows: accountingReportData.rows,
         totalBase: accountingReportData.totalBase,
         totalAllowancesOt: accountingReportData.totalAllowancesOt,
+        totalLateDeductions: accountingReportData.totalLateDeductions,
         totalGross: accountingReportData.totalGross,
         totalDeductions: accountingReportData.totalDeductions,
         totalNet: accountingReportData.totalNet,
@@ -612,6 +714,7 @@ export const PayrollView: React.FC<PayrollViewProps> = ({
       calculated_salary: Number(item.calculated_salary) || 0,
       allowances: Number(item.allowances) || 0,
       ot_pay: Number(item.ot_pay) || 0,
+      late_deduction: Number(item.late_deduction) || 0,
       nssf_deduction: Number(item.nssf_deduction) || 0,
       tax_deduction: Number(item.tax_deduction) || 0,
       loan_deduction: Number(item.loan_deduction) || 0,
@@ -940,6 +1043,7 @@ export const PayrollView: React.FC<PayrollViewProps> = ({
               monthDrafts={monthDrafts}
               monthFinalizedItems={monthFinalizedItems}
               monthArchivesCount={monthArchives.length}
+              stagedDrafts={activeStagedDrafts}
               periodTotals={periodTotals}
               periodFormRef={periodFormRef}
               periodErrors={periodErrors}
@@ -958,6 +1062,9 @@ export const PayrollView: React.FC<PayrollViewProps> = ({
                 setPeriodErrors((prev) => ({ ...prev, toDate: undefined }));
               }}
               onGeneratePeriod={(e) => void handleGeneratePeriod(e)}
+              onUpdateStagedField={handleUpdateStagedField}
+              onSaveStagedDrafts={() => void handleSaveStagedDrafts()}
+              onDiscardStagedDrafts={() => void handleDiscardStagedDrafts()}
               onSetActiveStep={setActiveStep}
               onOpenPayrollHistory={() => setShowPayrollHistory(true)}
               onSelectPayslip={(p) => setSelectedPayslip(p)}

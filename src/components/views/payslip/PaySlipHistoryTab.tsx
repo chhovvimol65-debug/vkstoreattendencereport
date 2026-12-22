@@ -141,7 +141,9 @@ export const PaySlipHistoryTab: React.FC<PaySlipHistoryTabProps> = ({
           <div className="md:hidden divide-y divide-slate-100">
             {filteredHistorySlips.map((slip) => {
               const slipExtras = (Number(slip.allowances) || 0) + (Number(slip.ot_pay) || 0);
+              const slipLateDed = Number(slip.late_deduction) || 0;
               const slipDeductions =
+                slipLateDed +
                 (Number(slip.nssf_deduction) || 0) +
                 (Number(slip.tax_deduction) || 0) +
                 (Number(slip.loan_deduction) || 0) +
@@ -173,6 +175,9 @@ export const PaySlipHistoryTab: React.FC<PaySlipHistoryTabProps> = ({
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono tabular-nums text-slate-500 pt-1 border-t border-slate-100">
                     <span>គណនា {formatMoney(slip.calculated_salary)}</span>
                     <span className="text-emerald-700">+{formatMoney(slipExtras)}</span>
+                    {slipLateDed > 0 && (
+                      <span className="text-amber-800">យឺត -{formatMoney(slipLateDed)}</span>
+                    )}
                     <span className="text-rose-600">-{formatMoney(slipDeductions)}</span>
                   </div>
 
@@ -209,6 +214,7 @@ export const PaySlipHistoryTab: React.FC<PaySlipHistoryTabProps> = ({
                   <th className="py-3 px-4 font-semibold text-right">ថ្ងៃធ្វើការ</th>
                   <th className="py-3 px-4 font-semibold text-right">ប្រាក់គណនា</th>
                   <th className="py-3 px-4 font-semibold text-right">ឧបត្ថម្ភ + OT</th>
+                  <th className="py-3 px-4 font-semibold text-right text-amber-800">កាត់មកយឺត</th>
                   <th className="py-3 px-4 font-semibold text-right">កាត់ទុកសរុប</th>
                   <th className="py-3 px-4 font-semibold text-right">ប្រាក់សុទ្ធទទួលបាន</th>
                   <th className="py-3 px-4 font-semibold">ស្ថានភាព</th>
@@ -218,7 +224,9 @@ export const PaySlipHistoryTab: React.FC<PaySlipHistoryTabProps> = ({
               <tbody className="divide-y divide-slate-100">
                 {filteredHistorySlips.map((slip) => {
                   const slipExtras = (Number(slip.allowances) || 0) + (Number(slip.ot_pay) || 0);
+                  const slipLateDed = Number(slip.late_deduction) || 0;
                   const slipDeductions =
+                    slipLateDed +
                     (Number(slip.nssf_deduction) || 0) +
                     (Number(slip.tax_deduction) || 0) +
                     (Number(slip.loan_deduction) || 0) +
@@ -239,6 +247,9 @@ export const PaySlipHistoryTab: React.FC<PaySlipHistoryTabProps> = ({
                       </td>
                       <td className="py-3 px-4 text-right font-mono tabular-nums text-emerald-700 whitespace-nowrap">
                         +{formatMoney(slipExtras)}
+                      </td>
+                      <td className="py-3 px-4 text-right font-mono tabular-nums text-amber-800 whitespace-nowrap">
+                        {slipLateDed > 0 ? `-${formatMoney(slipLateDed)}` : '0 ៛'}
                       </td>
                       <td className="py-3 px-4 text-right font-mono tabular-nums text-rose-600 whitespace-nowrap">
                         -{formatMoney(slipDeductions)}

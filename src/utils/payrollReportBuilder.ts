@@ -14,6 +14,8 @@ export interface AccountingPayrollReportRow {
   allowances: number;
   ot_pay: number;
   allowances_ot: number;
+  late_minutes_total: number;
+  late_deduction: number;
   deductions_total: number;
   gross_salary: number;
   net_salary: number;
@@ -28,6 +30,7 @@ export interface AccountingPayrollReportSummary {
   totalCalculated: number;
   totalAllowancesOt: number;
   totalGross: number;
+  totalLateDeductions: number;
   totalDeductions: number;
   totalNet: number;
   byDepartment: Array<{
@@ -62,7 +65,10 @@ export function mapPayrollItemToReportRow(
   const allowances = Number(item.allowances) || 0;
   const otPay = Number(item.ot_pay) || 0;
   const extra = allowances + otPay;
+  const lateMinutesTotal = Math.max(0, Math.round(Number(item.late_minutes_total) || 0));
+  const lateDeduction = Math.max(0, Number(item.late_deduction) || 0);
   const deductions =
+    lateDeduction +
     (Number(item.nssf_deduction) || 0) +
     (Number(item.tax_deduction) || 0) +
     (Number(item.loan_deduction) || 0) +
@@ -83,6 +89,8 @@ export function mapPayrollItemToReportRow(
     allowances,
     ot_pay: otPay,
     allowances_ot: extra,
+    late_minutes_total: lateMinutesTotal,
+    late_deduction: lateDeduction,
     deductions_total: deductions,
     gross_salary: gross,
     net_salary: net,
@@ -105,6 +113,8 @@ export function mapPayrollArchiveToReportRow(
   const allowances = Number(archive.allowances) || 0;
   const otPay = Number(archive.ot_pay) || 0;
   const extra = allowances + otPay;
+  const lateMinutesTotal = Math.max(0, Math.round(Number(archive.late_minutes_total) || 0));
+  const lateDeduction = Math.max(0, Number(archive.late_deduction) || 0);
   const loan = Number(archive.loan_deduction) || 0;
   const other = Number(archive.other_deductions) || 0;
   const net = Number(archive.net_salary) || 0;
@@ -117,9 +127,9 @@ export function mapPayrollArchiveToReportRow(
     (Number(archive.nssf_deduction) || 0) + (Number(archive.tax_deduction) || 0);
   const statutory = hasStoredStatutory
     ? storedStatutory
-    : Math.max(0, calc + extra - loan - other - net);
+    : Math.max(0, calc + extra - lateDeduction - loan - other - net);
 
-  const deductions = statutory + loan + other;
+  const deductions = statutory + lateDeduction + loan + other;
   const gross = calc + extra;
 
   return {
@@ -135,6 +145,8 @@ export function mapPayrollArchiveToReportRow(
     allowances,
     ot_pay: otPay,
     allowances_ot: extra,
+    late_minutes_total: lateMinutesTotal,
+    late_deduction: lateDeduction,
     deductions_total: deductions,
     gross_salary: gross,
     net_salary: net,
@@ -151,6 +163,7 @@ export function summarizeAccountingRows(
   const totalCalculated = rows.reduce((sum, r) => sum + r.calculated_salary, 0);
   const totalAllowancesOt = rows.reduce((sum, r) => sum + r.allowances_ot, 0);
   const totalGross = rows.reduce((sum, r) => sum + r.gross_salary, 0);
+  const totalLateDeductions = rows.reduce((sum, r) => sum + r.late_deduction, 0);
   const totalDeductions = rows.reduce((sum, r) => sum + r.deductions_total, 0);
   const totalNet = rows.reduce((sum, r) => sum + r.net_salary, 0);
 
@@ -180,6 +193,7 @@ export function summarizeAccountingRows(
     totalCalculated,
     totalAllowancesOt,
     totalGross,
+    totalLateDeductions,
     totalDeductions,
     totalNet,
     byDepartment: Array.from(deptMap.values()).sort((a, b) => b.net - a.net),

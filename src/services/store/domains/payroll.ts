@@ -6,6 +6,7 @@ import type {
 } from '../../../types';
 import { canUserDo, formatMoney, generateUid } from '../../../utils/helpers';
 import {
+  calculateEmployeeLateDeductionSummary,
   calculateEmployeeWorkedDays,
   calculatePayrollBreakdown,
 } from '../../../utils/payrollFormula';
@@ -60,6 +61,8 @@ export async function upsertPayrollItemInSupabase(
     paid_leave_days: item.paid_leave_days ?? 0,
     paid_day_off_days: item.paid_day_off_days ?? 0,
     unpaid_day_off_days: item.unpaid_day_off_days ?? 0,
+    late_minutes_total: Math.max(0, Math.round(Number(item.late_minutes_total) || 0)),
+    late_deduction: Math.max(0, Number(item.late_deduction) || 0),
     sent_to_employee: Boolean(item.sent_to_employee),
     sent_at: item.sent_at ?? null,
     sent_by: item.sent_by ?? null,
@@ -96,7 +99,30 @@ export async function upsertPayrollItemInSupabase(
   return true;
 }
 
-export function generatePayroll(
+export function computePayrollNetSalary(fields: {
+  calculated_salary: number;
+  allowances: number;
+  ot_pay: number;
+  late_deduction?: number;
+  nssf_deduction: number;
+  tax_deduction: number;
+  loan_deduction: number;
+  other_deductions: number;
+}): number {
+  return Math.max(
+    0,
+    (Math.max(0, Number(fields.calculated_salary) || 0) +
+      Math.max(0, Number(fields.allowances) || 0) +
+      Math.max(0, Number(fields.ot_pay) || 0)) -
+      (Math.max(0, Number(fields.late_deduction) || 0) +
+        Math.max(0, Number(fields.nssf_deduction) || 0) +
+        Math.max(0, Number(fields.tax_deduction) || 0) +
+        Math.max(0, Number(fields.loan_deduction) || 0) +
+        Math.max(0, Number(fields.other_deductions) || 0))
+  );
+}
+
+export function buildPayrollDraftsPreview(
   ctx: StoreContext,
   monthYear: string,
   fromDate: string,
@@ -113,18 +139,16 @@ export function generatePayroll(
       .filter((p) => p.month_year === monthYear && p.status === 'Finalized')
       .map((p) => p.emp_id)
   );
-  ctx.state.payroll = ctx.state.payroll.filter(
-    (p) => !(p.month_year === monthYear && p.status === 'Draft')
-  );
 
   const dayOffConfig = ctx.getDayOffConfig();
   const shiftConfig = ctx.getShiftConfig();
   const weeklySchedulesMap = ctx.getEmployeeWeeklySchedules();
 
-  const generated: PayrollItem[] = activeEmployees
+  return activeEmployees
     .filter((emp) => !finalizedEmpIds.has(emp.emp_id))
     .map((emp) => {
       const empShiftMode = ctx.getEmployeeShiftMode(emp.emp_id);
+      const empWeeklySchedule = weeklySchedulesMap[emp.emp_id] || null;
       const { daysWorked, scanDays, paidLeaveDays, paidDayOffDays, unpaidDayOffDays } =
         calculateEmployeeWorkedDays(
           emp.emp_id,
@@ -134,11 +158,29 @@ export function generatePayroll(
           ctx.state.leaves,
           dayOffConfig,
           empShiftMode,
-          weeklySchedulesMap[emp.emp_id] || null,
+          empWeeklySchedule,
           shiftConfig
         );
       const base = Number(emp.base_salary) || 0;
-      const breakdown = calculatePayrollBreakdown(base, daysWorked, monthYear);
+      const lateSummary = calculateEmployeeLateDeductionSummary({
+        empId: emp.emp_id,
+        baseSalary: base,
+        monthYear,
+        fromDate,
+        toDate,
+        attendance: ctx.state.attendance,
+        dayOffConfig,
+        shiftMode: empShiftMode,
+        weeklySchedule: empWeeklySchedule,
+        shiftConfig,
+      });
+      const effectiveLateDeduction = daysWorked > 0 ? lateSummary.lateDeduction : 0;
+      const breakdown = calculatePayrollBreakdown(
+        base,
+        daysWorked,
+        monthYear,
+        effectiveLateDeduction
+      );
       const availableNetBeforeLoan = Math.max(0, breakdown.netSalary);
       const loanCalc = computePayrollLoanDeductionForEmployee({
         loans: ctx.state.employeeLoans,
@@ -167,7 +209,9 @@ export function generatePayroll(
         base_salary: base,
         calculated_salary: breakdown.calculatedSalary,
         allowances: breakdown.allowances,
-        ot_pay: 0,
+        ot_pay: 0, // Late check-out never awards automatic OT pay
+        late_minutes_total: lateSummary.lateMinutesTotal,
+        late_deduction: effectiveLateDeduction,
         nssf_deduction: breakdown.nssfDeduction,
         tax_deduction: 0,
         loan_deduction: loanCalc.appliedAmount,
@@ -183,10 +227,85 @@ export function generatePayroll(
         employee_comment: null,
       };
     });
+}
 
-  ctx.state.payroll = [...generated, ...ctx.state.payroll];
+export function saveGeneratedPayrollDrafts(
+  ctx: StoreContext,
+  monthYear: string,
+  drafts: PayrollItem[]
+): PayrollItem[] {
+  const actor = ctx.state.currentUser?.employee || 'Staff';
+  if (!canUserDo(actor, 'payroll_generate')) {
+    throw new Error('អ្នកមិនមានសិទ្ធិរក្សាទុកបញ្ជីប្រាក់ខែទេ។');
+  }
+
+  const finalizedEmpIds = new Set(
+    ctx.state.payroll
+      .filter((p) => p.month_year === monthYear && p.status === 'Finalized')
+      .map((p) => p.emp_id)
+  );
+
+  const sanitizedDrafts: PayrollItem[] = drafts
+    .filter((d) => d.month_year === monthYear && !finalizedEmpIds.has(d.emp_id))
+    .map((d) => {
+      const daysWorked = Math.max(0, Number(d.days_worked) || 0);
+      const baseSalary = Math.max(0, Number(d.base_salary) || 0);
+      const calculatedSalary = Math.max(0, Number(d.calculated_salary) || 0);
+      const allowances = Math.max(0, Number(d.allowances) || 0);
+      const otPay = Math.max(0, Number(d.ot_pay) || 0);
+      const lateMinutesTotal = Math.max(0, Math.round(Number(d.late_minutes_total) || 0));
+      const lateDeduction = Math.max(0, Number(d.late_deduction) || 0);
+      const nssfDeduction = Math.max(0, Number(d.nssf_deduction) || 0);
+      const taxDeduction = Math.max(0, Number(d.tax_deduction) || 0);
+      const loanDeduction = Math.max(0, Number(d.loan_deduction) || 0);
+      const otherDeductions = Math.max(0, Number(d.other_deductions) || 0);
+      const netSalary = computePayrollNetSalary({
+        calculated_salary: calculatedSalary,
+        allowances,
+        ot_pay: otPay,
+        late_deduction: lateDeduction,
+        nssf_deduction: nssfDeduction,
+        tax_deduction: taxDeduction,
+        loan_deduction: loanDeduction,
+        other_deductions: otherDeductions,
+      });
+
+      return {
+        ...d,
+        days_worked: daysWorked,
+        total_hours: Math.round(daysWorked * 8 * 10) / 10,
+        base_salary: baseSalary,
+        calculated_salary: calculatedSalary,
+        allowances,
+        ot_pay: otPay,
+        late_minutes_total: lateMinutesTotal,
+        late_deduction: lateDeduction,
+        nssf_deduction: nssfDeduction,
+        tax_deduction: taxDeduction,
+        loan_deduction: loanDeduction,
+        other_deductions: otherDeductions,
+        net_salary: netSalary,
+        status: 'Draft',
+        payment_status: 'Pending',
+        review_status: 'Pending',
+        sent_to_employee: false,
+        sent_at: null,
+        sent_by: null,
+        reviewed_at: null,
+        employee_comment: null,
+      };
+    });
+
+  ctx.state.payroll = ctx.state.payroll.filter(
+    (p) => !(p.month_year === monthYear && p.status === 'Draft')
+  );
+  ctx.state.payroll = [...sanitizedDrafts, ...ctx.state.payroll];
   saveToStorage('payroll', ctx.state.payroll);
-  ctx.addAudit('GENERATE_PAYROLL', monthYear, `បង្កើត Payroll ${generated.length} នាក់`);
+  ctx.addAudit(
+    'GENERATE_PAYROLL',
+    monthYear,
+    `បង្កើត និងរក្សាទុក Payroll Drafts ${sanitizedDrafts.length} នាក់`
+  );
   ctx.notify();
 
   void (async () => {
@@ -218,12 +337,22 @@ export function generatePayroll(
       }
     }
 
-    for (const item of generated) {
+    for (const item of sanitizedDrafts) {
       await upsertPayrollItemInSupabase(ctx, item);
     }
   })();
 
-  return generated;
+  return sanitizedDrafts;
+}
+
+export function generatePayroll(
+  ctx: StoreContext,
+  monthYear: string,
+  fromDate: string,
+  toDate: string
+): PayrollItem[] {
+  const generated = buildPayrollDraftsPreview(ctx, monthYear, fromDate, toDate);
+  return saveGeneratedPayrollDrafts(ctx, monthYear, generated);
 }
 
 export function sendPayrollToEmployee(
@@ -424,6 +553,7 @@ export function adjustPayrollItem(
     calculated_salary: number;
     allowances: number;
     ot_pay: number;
+    late_deduction?: number;
     nssf_deduction: number;
     tax_deduction: number;
     loan_deduction: number;
@@ -450,15 +580,27 @@ export function adjustPayrollItem(
   const calculatedSalary = Math.max(0, Number(updates.calculated_salary) || 0);
   const allowances = Math.max(0, Number(updates.allowances) || 0);
   const otPay = Math.max(0, Number(updates.ot_pay) || 0);
+  const lateDeduction = Math.max(
+    0,
+    updates.late_deduction !== undefined
+      ? Number(updates.late_deduction) || 0
+      : Number(existing.late_deduction) || 0
+  );
   const nssfDeduction = Math.max(0, Number(updates.nssf_deduction) || 0);
   const taxDeduction = Math.max(0, Number(updates.tax_deduction) || 0);
   const loanDeduction = Math.max(0, Number(updates.loan_deduction) || 0);
   const otherDeductions = Math.max(0, Number(updates.other_deductions) || 0);
 
-  const netSalary = Math.max(
-    0,
-    calculatedSalary + allowances + otPay - nssfDeduction - taxDeduction - loanDeduction - otherDeductions
-  );
+  const netSalary = computePayrollNetSalary({
+    calculated_salary: calculatedSalary,
+    allowances,
+    ot_pay: otPay,
+    late_deduction: lateDeduction,
+    nssf_deduction: nssfDeduction,
+    tax_deduction: taxDeduction,
+    loan_deduction: loanDeduction,
+    other_deductions: otherDeductions,
+  });
 
   const fieldComparisons: Array<{
     field: string;
@@ -493,6 +635,13 @@ export function adjustPayrollItem(
       label: 'ប្រាក់ថែមម៉ោង (OT Pay)',
       oldVal: Number(existing.ot_pay) || 0,
       newVal: otPay,
+      unit: 'KHR',
+    },
+    {
+      field: 'late_deduction',
+      label: 'កាត់ប្រាក់មកយឺត (Late Deduction)',
+      oldVal: Number(existing.late_deduction) || 0,
+      newVal: lateDeduction,
       unit: 'KHR',
     },
     {
@@ -543,6 +692,8 @@ export function adjustPayrollItem(
     calculated_salary: calculatedSalary,
     allowances,
     ot_pay: otPay,
+    late_minutes_total: Math.max(0, Math.round(Number(existing.late_minutes_total) || 0)),
+    late_deduction: lateDeduction,
     nssf_deduction: nssfDeduction,
     tax_deduction: taxDeduction,
     loan_deduction: loanDeduction,
@@ -668,6 +819,8 @@ export function finalizePayroll(ctx: StoreContext, id: string): PayrollArchive {
     calculated_salary: item.calculated_salary,
     allowances: item.allowances,
     ot_pay: item.ot_pay,
+    late_minutes_total: item.late_minutes_total ?? 0,
+    late_deduction: item.late_deduction ?? 0,
     nssf_deduction: item.nssf_deduction,
     tax_deduction: item.tax_deduction,
     loan_deduction: item.loan_deduction,
@@ -721,6 +874,8 @@ export function finalizePayroll(ctx: StoreContext, id: string): PayrollArchive {
     paid_leave_days: archive.paid_leave_days ?? 0,
     paid_day_off_days: archive.paid_day_off_days ?? 0,
     unpaid_day_off_days: archive.unpaid_day_off_days ?? 0,
+    late_minutes_total: archive.late_minutes_total ?? 0,
+    late_deduction: archive.late_deduction ?? 0,
     nssf_deduction: archive.nssf_deduction ?? 0,
     tax_deduction: archive.tax_deduction ?? 0,
   };
@@ -840,6 +995,8 @@ export function finalizeMonthPayroll(
       calculated_salary: item.calculated_salary,
       allowances: item.allowances,
       ot_pay: item.ot_pay,
+      late_minutes_total: item.late_minutes_total ?? 0,
+      late_deduction: item.late_deduction ?? 0,
       nssf_deduction: item.nssf_deduction,
       tax_deduction: item.tax_deduction,
       loan_deduction: item.loan_deduction,
@@ -936,6 +1093,8 @@ export function finalizeMonthPayroll(
         paid_leave_days: archive.paid_leave_days ?? 0,
         paid_day_off_days: archive.paid_day_off_days ?? 0,
         unpaid_day_off_days: archive.unpaid_day_off_days ?? 0,
+        late_minutes_total: archive.late_minutes_total ?? 0,
+        late_deduction: archive.late_deduction ?? 0,
         nssf_deduction: archive.nssf_deduction ?? 0,
         tax_deduction: archive.tax_deduction ?? 0,
       };

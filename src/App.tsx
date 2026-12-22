@@ -347,7 +347,7 @@ export default function App() {
 
       {/* Main Content Area */}
       <div
-        className={`flex-1 flex flex-col min-w-0 w-full lg:pl-64 print:pl-0 ${
+        className={`flex-1 flex flex-col min-w-0 w-full lg:pl-[272px] print:pl-0 ${
           isFixedSettingsViewport ? 'lg:h-full lg:overflow-hidden print:h-auto print:overflow-visible' : ''
         }`}
       >
@@ -577,6 +577,8 @@ export default function App() {
               currentUser={currentUser}
               settings={settings}
               onGenerate={(m, f, t) => store.generatePayroll(m, f, t)}
+              onPreviewGenerate={(m, f, t) => store.buildPayrollDraftsPreview(m, f, t)}
+              onSaveGeneratedDrafts={(m, drafts) => store.saveGeneratedPayrollDrafts(m, drafts)}
               onSyncAttendanceRange={handleSyncAttendanceRange}
               onSendToEmployee={(id) =>
                 store.sendPayrollToEmployee(id, currentUser.employee.emp_id)

@@ -11,7 +11,7 @@ import {
 import { PayrollItem } from '../../../types';
 import { formatMoney } from '../../../utils/helpers';
 import { getDaysInMonth, roundUpSalaryKHR } from '../../../utils/payrollFormula';
-import { PayrollStep, ReviewFilter } from './payroll.logic';
+import { PayrollStep, ReviewFilter, computeItemTotalDeductions } from './payroll.logic';
 import { PayrollStatusBadge } from './PayrollStatusBadge';
 
 interface PayrollStep2ReviewProps {
@@ -156,7 +156,8 @@ export const PayrollStep2Review: React.FC<PayrollStep2ReviewProps> = ({
                 <th className="py-3.5 px-4 text-center">ថ្ងៃធ្វើការ</th>
                 <th className="py-3.5 px-4 text-right">ប្រាក់/ថ្ងៃ</th>
                 <th className="py-3.5 px-4 text-right">ប្រាក់គោល + បន្ថែម</th>
-                <th className="py-3.5 px-4 text-right">កាត់ទុក</th>
+                <th className="py-3.5 px-4 text-right text-amber-800">កាត់មកយឺត</th>
+                <th className="py-3.5 px-4 text-right">កាត់ទុកសរុប</th>
                 <th className="py-3.5 px-4 text-right">ប្រាក់ខែសុទ្ធ (Net)</th>
                 <th className="py-3.5 px-4">ការពិនិត្យបុគ្គលិក</th>
                 <th className="py-3.5 px-4 text-right">សកម្មភាព</th>
@@ -172,11 +173,8 @@ export const PayrollStep2Review: React.FC<PayrollStep2ReviewProps> = ({
                     (Number(p.calculated_salary) || 0) +
                     (Number(p.allowances) || 0) +
                     (Number(p.ot_pay) || 0);
-                  const deduct =
-                    (Number(p.nssf_deduction) || 0) +
-                    (Number(p.tax_deduction) || 0) +
-                    (Number(p.loan_deduction) || 0) +
-                    (Number(p.other_deductions) || 0);
+                  const lateDed = Number(p.late_deduction) || 0;
+                  const deduct = computeItemTotalDeductions(p);
 
                   return (
                     <tr key={p.id} className="hover:bg-slate-50/70 transition-colors">
@@ -197,6 +195,14 @@ export const PayrollStep2Review: React.FC<PayrollStep2ReviewProps> = ({
                       </td>
                       <td className="py-3.5 px-4 text-right font-mono tabular-nums text-slate-800 whitespace-nowrap">
                         {formatMoney(gross)}
+                      </td>
+                      <td className="py-3.5 px-4 text-right font-mono tabular-nums text-amber-800 whitespace-nowrap">
+                        <div>{lateDed > 0 ? `-${formatMoney(lateDed)}` : formatMoney(0)}</div>
+                        {(p.late_minutes_total ?? 0) > 0 && (
+                          <div className="text-[11.5px] text-slate-500">
+                            {p.late_minutes_total} នាទី
+                          </div>
+                        )}
                       </td>
                       <td className="py-3.5 px-4 text-right font-mono tabular-nums text-rose-700 whitespace-nowrap">
                         <div>-{formatMoney(deduct)}</div>
@@ -273,7 +279,7 @@ export const PayrollStep2Review: React.FC<PayrollStep2ReviewProps> = ({
                 })
               ) : (
                 <tr>
-                  <td colSpan={9} className="py-12 text-center text-sm text-slate-600">
+                  <td colSpan={10} className="py-12 text-center text-sm text-slate-600">
                     មិនមានទិន្នន័យត្រូវនឹងតម្រងសម្រាប់ខែ {monthVal} ទេ
                   </td>
                 </tr>

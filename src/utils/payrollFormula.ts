@@ -12,10 +12,13 @@ import {
 } from '../types';
 import {
   computeFlexibleDailyCreditWeight,
+  computeShiftDurationMinutes,
   evaluateFlexibleAttendanceValidity,
+  evaluateShiftLateStatus,
   formatClockString12h,
   getShiftLabel,
   getShortShiftTag,
+  normalizeShiftId,
   resolveEmployeeScheduleForDate,
 } from '../services/shifts';
 
@@ -225,11 +228,12 @@ export interface PayrollFormulaBreakdown {
   calculatedSalary: number;
   allowances: number;
   nssfDeduction: number;
+  lateDeduction: number;
   netSalary: number;
 }
 
 /**
- * Rounds KHR salary amounts UP to the nearest 100 KHR (e.g. 66,667 -> 66,700),
+ * Rounds KHR salary amounts UP to the nearest 100 KHR (e.g. 66,667 -> 66,700, 520 -> 600),
  * with a tiny epsilon guard so exact multiples of 100 are preserved.
  */
 export function roundUpSalaryKHR(amount: number): number {
@@ -237,16 +241,224 @@ export function roundUpSalaryKHR(amount: number): number {
   return Math.ceil((amount - 1e-4) / 100) * 100 || 0;
 }
 
+export interface LateDeductionRecordDetail {
+  date: string;
+  shiftId?: string | null;
+  lateMinutes: number;
+  rawDeduction: number;
+}
+
+export interface EmployeeLateDeductionSummary {
+  lateMinutesTotal: number;
+  rawLateDeduction: number;
+  lateDeduction: number;
+  dailyDeductionByDate: Record<string, { lateMinutes: number; rawDeduction: number }>;
+  records: LateDeductionRecordDetail[];
+}
+
+/**
+ * Computes per-minute late deduction for attendance records in [fromDate, toDate] past graceMinutes:
+ * - Within Grace Period (<= graceMinutes) => 0 KHR deduction.
+ * - Past Grace Period => PerMinuteRate = (BaseSalary / DaysInMonth) / ScheduledDayMinutes.
+ * - Daily deduction is capped at the day's earned pay (dailyRateExact * dayWeight).
+ * - Period total is rounded UP to nearest 100 KHR via roundUpSalaryKHR (e.g. 520 -> 600).
+ * - Late check-out never generates automatic OT pay.
+ */
+export function calculateEmployeeLateDeductionSummary(params: {
+  empId: string;
+  baseSalary: number;
+  monthYear: string;
+  fromDate: string;
+  toDate: string;
+  attendance: AttendanceRecord[];
+  dayOffConfig?: DayOffScheduleConfig;
+  shiftMode?: EmployeeShiftMode;
+  weeklySchedule?: EmployeeWeeklySchedule | null;
+  shiftConfig?: CompanyShiftConfig;
+}): EmployeeLateDeductionSummary {
+  const {
+    empId,
+    baseSalary,
+    monthYear,
+    fromDate,
+    toDate,
+    attendance,
+    dayOffConfig,
+    shiftMode = 'shift1',
+    weeklySchedule,
+    shiftConfig,
+  } = params;
+
+  const safeBase = Math.max(0, Number(baseSalary) || 0);
+  const daysInMonth = getDaysInMonth(monthYear);
+  const dailyRateExact = daysInMonth > 0 ? safeBase / daysInMonth : 0;
+
+  if (!empId || !fromDate || !toDate || fromDate > toDate || dailyRateExact <= 0) {
+    return {
+      lateMinutesTotal: 0,
+      rawLateDeduction: 0,
+      lateDeduction: 0,
+      dailyDeductionByDate: {},
+      records: [],
+    };
+  }
+
+  const recordsByDate = new Map<string, AttendanceRecord[]>();
+  for (const att of attendance) {
+    if (att.emp_id !== empId) continue;
+    if (!att.date || att.date < fromDate || att.date > toDate) continue;
+    if (att.log_id === 'DAY-OFF' || att.status === 'On Leave') continue;
+    const list = recordsByDate.get(att.date) || [];
+    list.push(att);
+    recordsByDate.set(att.date, list);
+  }
+
+  let lateMinutesTotal = 0;
+  let rawLateDeduction = 0;
+  const dailyDeductionByDate: Record<string, { lateMinutes: number; rawDeduction: number }> = {};
+  const details: LateDeductionRecordDetail[] = [];
+
+  recordsByDate.forEach((recs, dateStr) => {
+    const sched = resolveEmployeeScheduleForDate({
+      empId,
+      dateStr,
+      empMode: shiftMode,
+      shiftConfig,
+      weeklySchedule,
+      dayOffConfig,
+    });
+
+    if (sched.isDayOff) return;
+
+    const expectedShiftsCount =
+      sched.shifts.length > 0 ? sched.shifts.length : shiftMode === 'both' ? 2 : 1;
+
+    const { weight } = computeFlexibleDailyCreditWeight({
+      records: recs,
+      expectedShiftsCount,
+      flexibleConfig: sched.flexibleConfig,
+      graceMinutes: sched.graceMinutes,
+    });
+
+    if (weight <= 0) return;
+
+    let scheduledDayMinutes = 480;
+    if (sched.isFlexibleShift && sched.flexibleConfig) {
+      scheduledDayMinutes = Math.max(60, Math.round(sched.flexibleConfig.requiredHoursPerDay * 60));
+    } else if (sched.shifts.length > 0) {
+      const sumMins = sched.shifts.reduce(
+        (sum, s) => sum + computeShiftDurationMinutes(s.startTime, s.endTime),
+        0
+      );
+      if (sumMins > 0) scheduledDayMinutes = sumMins;
+    }
+
+    const perMinuteRate = dailyRateExact / scheduledDayMinutes;
+    const maxDayDeduction = dailyRateExact * weight;
+
+    let dayLateMinutes = 0;
+    let dayRawDeduction = 0;
+
+    if (sched.isFlexibleShift && sched.flexibleConfig) {
+      const flexEval = evaluateFlexibleAttendanceValidity({
+        records: recs,
+        flexibleConfig: sched.flexibleConfig,
+        graceMinutes: sched.graceMinutes,
+        includeOpenSession: false,
+      });
+      if (!flexEval.metCoreArrival && flexEval.coreLateMinutes > sched.graceMinutes) {
+        dayLateMinutes = Math.round(flexEval.coreLateMinutes);
+        dayRawDeduction = dayLateMinutes * perMinuteRate;
+      }
+    } else {
+      for (const rec of recs) {
+        let minsLate = 0;
+        const storedLate =
+          rec.late_minutes != null && Number.isFinite(Number(rec.late_minutes))
+            ? Math.max(0, Math.round(Number(rec.late_minutes)))
+            : null;
+
+        if (storedLate !== null) {
+          if (storedLate > sched.graceMinutes || (rec.status === 'Late' && storedLate > 0)) {
+            minsLate = storedLate;
+          }
+        } else if (rec.check_in) {
+          const recShiftId = normalizeShiftId(rec.shift_id);
+          const matchedShift =
+            (recShiftId ? sched.shifts.find((s) => s.id === recShiftId) : undefined) ||
+            (rec.scheduled_start && rec.scheduled_end
+              ? {
+                  id: recShiftId || 'shift1',
+                  name: rec.shift_label || 'Shift',
+                  startTime: rec.scheduled_start,
+                  endTime: rec.scheduled_end,
+                }
+              : undefined) ||
+            sched.shifts[0];
+          if (matchedShift) {
+            const evalRes = evaluateShiftLateStatus({
+              shiftDef: matchedShift,
+              graceMinutes: sched.graceMinutes,
+              clockTimeStr: rec.check_in,
+            });
+            if (evalRes.isLate) {
+              minsLate = evalRes.minutesLate;
+            }
+          }
+        }
+
+        if (minsLate > 0) {
+          dayLateMinutes += minsLate;
+          dayRawDeduction += minsLate * perMinuteRate;
+          details.push({
+            date: dateStr,
+            shiftId: rec.shift_id,
+            lateMinutes: minsLate,
+            rawDeduction: minsLate * perMinuteRate,
+          });
+        }
+      }
+    }
+
+    if (dayLateMinutes > 0 && dayRawDeduction > 0) {
+      const cappedDayDeduction = Math.min(maxDayDeduction, dayRawDeduction);
+      lateMinutesTotal += dayLateMinutes;
+      rawLateDeduction += cappedDayDeduction;
+      dailyDeductionByDate[dateStr] = {
+        lateMinutes: dayLateMinutes,
+        rawDeduction: cappedDayDeduction,
+      };
+      if (sched.isFlexibleShift) {
+        details.push({
+          date: dateStr,
+          shiftId: 'shift1',
+          lateMinutes: dayLateMinutes,
+          rawDeduction: cappedDayDeduction,
+        });
+      }
+    }
+  });
+
+  return {
+    lateMinutesTotal,
+    rawLateDeduction,
+    lateDeduction: roundUpSalaryKHR(rawLateDeduction),
+    dailyDeductionByDate,
+    records: details,
+  };
+}
+
 /**
  * Standard calendar-accurate payroll breakdown:
  * Daily Rate = RoundUp100(Base Salary / Actual Days in Month (28, 29, 30, or 31))
  * Calculated Salary = RoundUp100(Daily Rate Exact * Actual Worked Days)
- * Zero worked days => 0 Allowance and 0 NSSF (Net = 0)
+ * Zero worked days => 0 Allowance, 0 NSSF, and 0 Late Deduction (Net = 0)
  */
 export function calculatePayrollBreakdown(
   baseSalary: number,
   daysWorked: number,
-  monthYear: string
+  monthYear: string,
+  lateDeduction: number = 0
 ): PayrollFormulaBreakdown {
   const safeBase = Math.max(0, Number(baseSalary) || 0);
   const safeDaysWorked = Math.max(0, Number(daysWorked) || 0);
@@ -255,7 +467,12 @@ export function calculatePayrollBreakdown(
   const calculatedSalary = roundUpSalaryKHR(dailyRateExact * safeDaysWorked);
   const allowances = safeDaysWorked > 0 ? 50000 : 0;
   const nssfDeduction = safeDaysWorked > 0 ? Math.round((safeBase * 0.02) / 100) * 100 : 0;
-  const netSalary = Math.max(0, calculatedSalary + allowances - nssfDeduction);
+  const effectiveLateDeduction =
+    safeDaysWorked > 0 ? roundUpSalaryKHR(Math.max(0, Number(lateDeduction) || 0)) : 0;
+  const netSalary = Math.max(
+    0,
+    calculatedSalary + allowances - nssfDeduction - effectiveLateDeduction
+  );
 
   return {
     daysInMonth,
@@ -263,6 +480,7 @@ export function calculatePayrollBreakdown(
     calculatedSalary,
     allowances,
     nssfDeduction,
+    lateDeduction: effectiveLateDeduction,
     netSalary,
   };
 }
@@ -289,6 +507,8 @@ export interface DailySalaryEntry {
   checkOut?: string | null;
   workHours?: number | null;
   attendanceStatus?: string | null;
+  lateMinutes?: number;
+  estimatedLateDeduction?: number;
   leaveType?: string | null;
   shiftSummary?: string | null;
   detailLabel: string;
@@ -307,8 +527,10 @@ export interface EmployeeMonthlyDailySalarySummary {
   paidLeaveDays: number;
   creditedDays: number;
   absentDays: number;
+  totalLateMinutes: number;
   earnedSalaryToDate: number;
   estimatedAllowance: number;
+  estimatedLateDeduction: number;
   estimatedNssf: number;
   estimatedNetToDate: number;
   entries: DailySalaryEntry[];
@@ -426,6 +648,27 @@ export function buildEmployeeDailySalaryLedger(params: {
     const scanWeight = scanByDate.get(d)?.weight ?? 0;
     preDayOffWorked += scanWeight;
   }
+
+  const lateSummary = cutoffDate
+    ? calculateEmployeeLateDeductionSummary({
+        empId,
+        baseSalary: safeBase,
+        monthYear,
+        fromDate: monthStart,
+        toDate: cutoffDate,
+        attendance,
+        dayOffConfig,
+        shiftMode,
+        weeklySchedule,
+        shiftConfig,
+      })
+    : {
+        lateMinutesTotal: 0,
+        rawLateDeduction: 0,
+        lateDeduction: 0,
+        dailyDeductionByDate: {},
+        records: [],
+      };
 
   const maxPaidDayOff = Math.max(0, dayOffConfig?.monthlyQuotaDays ?? 4);
   let paidDayOffUsed = 0;
@@ -574,6 +817,7 @@ export function buildEmployeeDailySalaryLedger(params: {
       ? 'Late'
       : (scanInfo?.record.status ?? null);
 
+    const dayLateInfo = lateSummary.dailyDeductionByDate[dateStr];
     return {
       date: dateStr,
       dayNumber,
@@ -586,6 +830,8 @@ export function buildEmployeeDailySalaryLedger(params: {
       checkOut: combinedCheckOut,
       workHours: combinedHours,
       attendanceStatus: anyLateStatus,
+      lateMinutes: dayLateInfo?.lateMinutes ?? 0,
+      estimatedLateDeduction: dayLateInfo ? Math.round(dayLateInfo.rawDeduction) : 0,
       leaveType: approvedLeave?.leave_type || null,
       shiftSummary:
         scanInfo?.isFlexibleShift && scanInfo.flexibleConfig
@@ -601,8 +847,12 @@ export function buildEmployeeDailySalaryLedger(params: {
   const creditedDays = roundQuarter(runningCreditedDays);
   const earnedSalaryToDate = roundUpSalaryKHR(dailyRateExact * creditedDays);
   const estimatedAllowance = creditedDays > 0 ? 50000 : 0;
+  const estimatedLateDeduction = creditedDays > 0 ? lateSummary.lateDeduction : 0;
   const estimatedNssf = creditedDays > 0 ? Math.round((safeBase * 0.02) / 100) * 100 : 0;
-  const estimatedNetToDate = Math.max(0, earnedSalaryToDate + estimatedAllowance - estimatedNssf);
+  const estimatedNetToDate = Math.max(
+    0,
+    earnedSalaryToDate + estimatedAllowance - estimatedLateDeduction - estimatedNssf
+  );
 
   return {
     monthYear,
@@ -617,8 +867,10 @@ export function buildEmployeeDailySalaryLedger(params: {
     paidLeaveDays: 0,
     creditedDays,
     absentDays,
+    totalLateMinutes: lateSummary.lateMinutesTotal,
     earnedSalaryToDate,
     estimatedAllowance,
+    estimatedLateDeduction,
     estimatedNssf,
     estimatedNetToDate,
     entries,
@@ -653,6 +905,8 @@ export function buildUnifiedEmployeePaySlips(
       const calcSalary = Number(h.calculated_salary) || 0;
       const allowances = Number(h.allowances) || 0;
       const otPay = Number(h.ot_pay) || 0;
+      const lateMinutesTotal = Math.max(0, Number(h.late_minutes_total) || 0);
+      const lateDeduction = Math.max(0, Number(h.late_deduction) || 0);
       const loanDed = Number(h.loan_deduction) || 0;
       const otherDed = Number(h.other_deductions) || 0;
       const netSalary = Number(h.net_salary) || 0;
@@ -667,7 +921,7 @@ export function buildUnifiedEmployeePaySlips(
         taxDeduction = Math.max(0, Number(h.tax_deduction) || 0);
       } else {
         const gross = calcSalary + allowances + otPay;
-        const residualDeduction = Math.max(0, gross - loanDed - otherDed - netSalary);
+        const residualDeduction = Math.max(0, gross - lateDeduction - loanDed - otherDed - netSalary);
         const expectedNssf =
           Number(h.days_worked) > 0
             ? Math.round(((Number(h.base_salary) || 0) * 0.02) / 100) * 100
@@ -696,6 +950,8 @@ export function buildUnifiedEmployeePaySlips(
         calculated_salary: calcSalary,
         allowances,
         ot_pay: otPay,
+        late_minutes_total: lateMinutesTotal,
+        late_deduction: lateDeduction,
         nssf_deduction: nssfDeduction,
         tax_deduction: taxDeduction,
         loan_deduction: loanDed,

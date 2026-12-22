@@ -10,6 +10,7 @@ export interface AccountingPayrollExcelPayload {
   rows: AccountingPayrollReportRow[];
   totalBase?: number;
   totalAllowancesOt?: number;
+  totalLateDeductions?: number;
   totalGross: number;
   totalDeductions: number;
   totalNet: number;
@@ -27,6 +28,7 @@ const HEADERS = [
   'ថ្ងៃធ្វើការ',
   'ប្រាក់បៀវត្សរ៍គោល (៛)',
   'ប្រាក់ឧបត្ថម្ភ & បន្ថែម (៛)',
+  'កាត់ប្រាក់មកយឺត (៛)',
   'ការកាត់ប្រាក់សរុប (៛)',
   'ប្រាក់ខែសរុប Gross (៛)',
   'ប្រាក់ខែសុទ្ធត្រូវបើក Net (៛)',
@@ -48,6 +50,9 @@ export async function exportAccountingPayrollExcel(
   const totalAllowancesOt =
     payload.totalAllowancesOt ??
     payload.rows.reduce((sum, r) => sum + r.allowances_ot, 0);
+  const totalLateDeductions =
+    payload.totalLateDeductions ??
+    payload.rows.reduce((sum, r) => sum + (Number(r.late_deduction) || 0), 0);
 
   const statusLabel = payload.isPeriodClosed
     ? 'បានបិទបញ្ជី (Finalized)'
@@ -66,7 +71,7 @@ export async function exportAccountingPayrollExcel(
   });
 
   // 1. Row 1: Company / Store Masthead
-  sheet.mergeCells('A1:J1');
+  sheet.mergeCells('A1:K1');
   const storeRow = sheet.getRow(1);
   storeRow.height = 28;
   const storeCell = sheet.getCell('A1');
@@ -85,7 +90,7 @@ export async function exportAccountingPayrollExcel(
   storeCell.alignment = { vertical: 'middle', horizontal: 'center' };
 
   // 2. Row 2: Official Report Title in Khmer OS Muol Light (18pt, White on Deep Navy)
-  sheet.mergeCells('A2:J2');
+  sheet.mergeCells('A2:K2');
   const titleRow = sheet.getRow(2);
   titleRow.height = 40;
   const titleCell = sheet.getCell('A2');
@@ -104,7 +109,7 @@ export async function exportAccountingPayrollExcel(
   titleCell.alignment = { vertical: 'middle', horizontal: 'center' };
 
   // 3. Row 3: Month / Status / Generated Metadata Bar
-  sheet.mergeCells('A3:J3');
+  sheet.mergeCells('A3:K3');
   const metaRow = sheet.getRow(3);
   metaRow.height = 26;
   const metaCell = sheet.getCell('A3');
@@ -174,6 +179,7 @@ export async function exportAccountingPayrollExcel(
       `${r.days_worked}/${r.days_in_month}`,
       Math.round(r.base_salary),
       Math.round(r.allowances_ot),
+      Math.round(Number(r.late_deduction) || 0),
       Math.round(r.deductions_total),
       Math.round(r.gross_salary),
       Math.round(r.net_salary),
@@ -195,9 +201,10 @@ export async function exportAccountingPayrollExcel(
       if (colIdx === 2) isBold = true;
       if (colIdx === 3) textColor = 'FF334155';
       if (colIdx === 6 && Number(val) > 0) textColor = 'FF047857';
-      if (colIdx === 7 && Number(val) > 0) textColor = 'FFB91C1C';
-      if (colIdx === 8) isBold = true;
-      if (colIdx === 9) {
+      if (colIdx === 7 && Number(val) > 0) textColor = 'FFB45309';
+      if (colIdx === 8 && Number(val) > 0) textColor = 'FFB91C1C';
+      if (colIdx === 9) isBold = true;
+      if (colIdx === 10) {
         textColor = 'FF047857';
         isBold = true;
         cellBg = isAlt ? 'FFECFDF5' : 'FFF0FDF4';
@@ -258,24 +265,30 @@ export async function exportAccountingPayrollExcel(
     {
       col: 8,
       colLetter: 'H',
-      result: Math.round(payload.totalDeductions),
-      color: 'FFB91C1C',
+      result: Math.round(totalLateDeductions),
+      color: 'FFB45309',
     },
     {
       col: 9,
       colLetter: 'I',
-      result: Math.round(payload.totalGross),
-      color: 'FF0F172A',
+      result: Math.round(payload.totalDeductions),
+      color: 'FFB91C1C',
     },
     {
       col: 10,
       colLetter: 'J',
+      result: Math.round(payload.totalGross),
+      color: 'FF0F172A',
+    },
+    {
+      col: 11,
+      colLetter: 'K',
       result: Math.round(payload.totalNet),
       color: 'FF065F46',
     },
   ];
 
-  for (let c = 1; c <= 10; c++) {
+  for (let c = 1; c <= 11; c++) {
     const cell = totalRow.getCell(c);
     const cfg = totalConfigs.find((t) => t.col === c);
     if (cfg && payload.rows.length > 0) {
@@ -291,7 +304,7 @@ export async function exportAccountingPayrollExcel(
 
     cell.font = {
       name: 'Khmer OS Siemreap',
-      size: c === 10 ? 13.5 : 13,
+      size: c === 11 ? 13.5 : 13,
       bold: true,
       color: { argb: cfg ? cfg.color : 'FF065F46' },
     };
@@ -322,7 +335,7 @@ export async function exportAccountingPayrollExcel(
   const signatures = [
     { startCol: 1, endCol: 3, title: 'រៀបចំដោយ (HR / Admin)', sub: 'ហត្ថលេខា និងកាលបរិច្ឆេទ' },
     { startCol: 4, endCol: 7, title: 'ត្រួតពិនិត្យដោយ (គណនេយ្យ)', sub: 'ហត្ថលេខា និងកាលបរិច្ឆេទ' },
-    { startCol: 8, endCol: 10, title: 'អនុម័តដោយ (អ្នកគ្រប់គ្រង)', sub: 'ហត្ថលេខា និងកាលបរិច្ឆេទ' },
+    { startCol: 8, endCol: 11, title: 'អនុម័តដោយ (អ្នកគ្រប់គ្រង)', sub: 'ហត្ថលេខា និងកាលបរិច្ឆេទ' },
   ];
 
   signatures.forEach((sig) => {
@@ -379,12 +392,15 @@ export async function exportAccountingPayrollExcel(
           cellStr = `${Math.round(r.allowances_ot).toLocaleString('en-US')} ៛`;
           break;
         case 7:
-          cellStr = `${Math.round(r.deductions_total).toLocaleString('en-US')} ៛`;
+          cellStr = `${Math.round(Number(r.late_deduction) || 0).toLocaleString('en-US')} ៛`;
           break;
         case 8:
-          cellStr = `${Math.round(r.gross_salary).toLocaleString('en-US')} ៛`;
+          cellStr = `${Math.round(r.deductions_total).toLocaleString('en-US')} ៛`;
           break;
         case 9:
+          cellStr = `${Math.round(r.gross_salary).toLocaleString('en-US')} ៛`;
+          break;
+        case 10:
           cellStr = `${Math.round(r.net_salary).toLocaleString('en-US')} ៛`;
           break;
       }

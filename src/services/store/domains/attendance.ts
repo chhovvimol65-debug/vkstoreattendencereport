@@ -398,11 +398,9 @@ export async function checkIn(
     const openLabel = formatClockString12h(nextSlot.openAtTime || nextSlot.def.startTime);
     const missedFirst = shiftState.slots.find((s) => s.state === 'missed');
     if (missedFirst) {
-      const cutoffLabel = formatClockString12h(
-        missedFirst.cutoffTime || missedFirst.def.endTime
-      );
+      const endLabel = formatClockString12h(missedFirst.def.endTime);
       throw new Error(
-        `ហួសម៉ោងកំណត់ស្កេន${missedFirst.def.name} (Cutoff ${cutoffLabel}) ហើយ។ សូមរង់ចាំស្កេន${nextSlot.def.name} ចាប់ពីម៉ោង ${openLabel} តទៅ។`
+        `${missedFirst.def.name} បានផុតម៉ោងចប់វេន (${endLabel}) ហើយ។ សូមរង់ចាំស្កេន${nextSlot.def.name} ចាប់ពីម៉ោង ${openLabel} តទៅ។`
       );
     }
     throw new Error(
@@ -417,11 +415,9 @@ export async function checkIn(
       throw new Error('វេនដែលបានជ្រើសរើសមិនត្រឹមត្រូវនឹងកាលវិភាគរបស់អ្នកទេ។');
     }
     if (requestedSlot.state === 'missed') {
-      const cutoffText = requestedSlot.cutoffTime
-        ? ` (បិទត្រឹមម៉ោង ${formatClockString12h(requestedSlot.cutoffTime)})`
-        : '';
+      const endText = ` (បិទត្រឹមម៉ោង ${formatClockString12h(requestedSlot.def.endTime)})`;
       throw new Error(
-        `${requestedSlot.def.name} (${formatTimeRange12h(requestedSlot.def.startTime, requestedSlot.def.endTime)}) បានផុតម៉ោងកំណត់ស្កេន${cutoffText} ហើយ — មិនអាច Scan ចូលបានទេ។`
+        `${requestedSlot.def.name} (${formatTimeRange12h(requestedSlot.def.startTime, requestedSlot.def.endTime)}) បានផុតម៉ោងចប់វេន${endText} ហើយ — មិនអាច Scan ចូលបានទេ។`
       );
     }
     if (requestedSlot.state === 'waiting') {

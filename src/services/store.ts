@@ -269,6 +269,12 @@ class AppStore {
   public getPayroll() { return payrollDomain.getPayroll(this.ctx); }
   public getPayrollHistory() { return payrollDomain.getPayrollHistory(this.ctx); }
   public getPayrollModifications() { return payrollDomain.getPayrollModifications(this.ctx); }
+  public buildPayrollDraftsPreview(monthYear: string, fromDate: string, toDate: string) {
+    return payrollDomain.buildPayrollDraftsPreview(this.ctx, monthYear, fromDate, toDate);
+  }
+  public saveGeneratedPayrollDrafts(monthYear: string, drafts: PayrollItem[]) {
+    return payrollDomain.saveGeneratedPayrollDrafts(this.ctx, monthYear, drafts);
+  }
   public generatePayroll(monthYear: string, fromDate: string, toDate: string) {
     return payrollDomain.generatePayroll(this.ctx, monthYear, fromDate, toDate);
   }
@@ -286,6 +292,7 @@ class AppStore {
     id: string,
     updates: {
       days_worked: number; calculated_salary: number; allowances: number; ot_pay: number;
+      late_deduction?: number;
       nssf_deduction: number; tax_deduction: number; loan_deduction: number; other_deductions: number;
     },
     resendToEmployee: boolean = false, reason?: string

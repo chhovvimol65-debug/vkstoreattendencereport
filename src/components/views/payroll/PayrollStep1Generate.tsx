@@ -2,15 +2,24 @@ import React from 'react';
 import {
   AlertTriangle,
   ArrowRight,
+  Check,
+  Clock,
   Eye,
   Lock,
   Play,
+  RotateCcw,
 } from 'lucide-react';
 import { PayrollItem } from '../../../types';
 import { formatMoney } from '../../../utils/helpers';
 import { getDaysInMonth, roundUpSalaryKHR } from '../../../utils/payrollFormula';
 import { FormFieldError, getInputValidationClass } from '../../ui/FeedbackSystem';
-import { PayrollStep, PeriodErrors, PeriodTotals } from './payroll.logic';
+import {
+  PayrollStep,
+  PeriodErrors,
+  PeriodTotals,
+  StagedDraftEditableField,
+  computeItemTotalDeductions,
+} from './payroll.logic';
 import { PayrollStatusBadge } from './PayrollStatusBadge';
 
 interface PayrollStep1GenerateProps {
@@ -23,6 +32,7 @@ interface PayrollStep1GenerateProps {
   monthDrafts: PayrollItem[];
   monthFinalizedItems: PayrollItem[];
   monthArchivesCount: number;
+  stagedDrafts: PayrollItem[] | null;
   periodTotals: PeriodTotals;
   periodFormRef: React.RefObject<HTMLFormElement | null>;
   periodErrors: PeriodErrors;
@@ -31,6 +41,9 @@ interface PayrollStep1GenerateProps {
   onFromDateChange: (val: string) => void;
   onToDateChange: (val: string) => void;
   onGeneratePeriod: (e?: React.FormEvent) => void;
+  onUpdateStagedField: (empId: string, field: StagedDraftEditableField, value: number) => void;
+  onSaveStagedDrafts: () => void;
+  onDiscardStagedDrafts: () => void;
   onSetActiveStep: (step: PayrollStep) => void;
   onOpenPayrollHistory: () => void;
   onSelectPayslip: (item: PayrollItem) => void;
@@ -46,6 +59,7 @@ export const PayrollStep1Generate: React.FC<PayrollStep1GenerateProps> = ({
   monthDrafts,
   monthFinalizedItems,
   monthArchivesCount,
+  stagedDrafts,
   periodTotals,
   periodFormRef,
   periodErrors,
@@ -54,10 +68,18 @@ export const PayrollStep1Generate: React.FC<PayrollStep1GenerateProps> = ({
   onFromDateChange,
   onToDateChange,
   onGeneratePeriod,
+  onUpdateStagedField,
+  onSaveStagedDrafts,
+  onDiscardStagedDrafts,
   onSetActiveStep,
   onOpenPayrollHistory,
   onSelectPayslip,
 }) => {
+  const isStagingMode = Boolean(stagedDrafts && stagedDrafts.length > 0);
+  const displayedCount = isStagingMode
+    ? monthFinalizedItems.length + (stagedDrafts?.length ?? 0)
+    : monthPayroll.length;
+
   return (
     <div className="space-y-5 no-print">
       <form
@@ -74,7 +96,7 @@ export const PayrollStep1Generate: React.FC<PayrollStep1GenerateProps> = ({
             <p className="text-[13px] text-slate-600 mt-1 leading-relaxed">
               ខែ {monthVal} មាន{' '}
               <strong className="font-mono tabular-nums text-slate-900">{daysInMonth} ថ្ងៃ</strong>{' '}
-              · រូបមន្ត៖ (ប្រាក់ខែគោល ÷ {daysInMonth} ថ្ងៃ) × ថ្ងៃធ្វើការជាក់ស្តែង (ថ្ងៃ Scan ធ្វើការ + Day Off មានប្រាក់ · ច្បាប់ទាំងអស់ ០៛) · ០ ថ្ងៃ = ០៛
+              · រូបមន្ត៖ (ប្រាក់ខែគោល ÷ {daysInMonth} ថ្ងៃ) × ថ្ងៃធ្វើការ − កាត់មកយឺត (បង្គត់ឡើង 100៛) · ចេញក្រោយម៉ោងមិនគិត OT ស្វ័យប្រវត្តិ (OT=0៛ លុះត្រាកែបន្ថែមដោយ Admin)
             </p>
           </div>
 
@@ -205,7 +227,7 @@ export const PayrollStep1Generate: React.FC<PayrollStep1GenerateProps> = ({
               <>
                 <Play className="w-4 h-4 fill-white shrink-0" />
                 <span>
-                  {monthDrafts.length > 0
+                  {monthDrafts.length > 0 || isStagingMode
                     ? `គណនាឡើងវិញ (${monthVal})`
                     : `គណនា Payroll (${monthVal})`}
                 </span>
@@ -243,6 +265,33 @@ export const PayrollStep1Generate: React.FC<PayrollStep1GenerateProps> = ({
               </button>
             </div>
           </div>
+        ) : isStagingMode ? (
+          <div className="p-4 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-950 text-[13.5px] flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Clock className="w-4 h-4 text-indigo-700 shrink-0" />
+              <span>
+                កំពុងស្ថិតក្នុងទម្រង់កែប្រែបណ្តោះអាសន្ន ({stagedDrafts?.length ?? 0} នាក់) — កែតួលេខប្រាក់ខែផ្ទាល់ក្នុងតារាងខាងក្រោម រួចចុច <strong>រក្សាទុកប្រាក់ខែ</strong> ដើម្បីរក្សាទុកទៅប្រព័ន្ធ។
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={onDiscardStagedDrafts}
+                className="min-h-[36px] px-3.5 py-1.5 rounded-lg bg-white hover:bg-slate-50 border border-slate-300 text-slate-800 text-[13px] font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>បោះបង់</span>
+              </button>
+              <button
+                type="button"
+                onClick={onSaveStagedDrafts}
+                className="min-h-[36px] px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[13px] font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer shadow-xs"
+              >
+                <Check className="w-4 h-4" />
+                <span>រក្សាទុកប្រាក់ខែ ({stagedDrafts?.length ?? 0} នាក់)</span>
+              </button>
+            </div>
+          </div>
         ) : monthDrafts.length > 0 ? (
           <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-950 text-[13.5px] flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
@@ -253,7 +302,7 @@ export const PayrollStep1Generate: React.FC<PayrollStep1GenerateProps> = ({
                 {monthFinalizedItems.length > 0
                   ? ` និង Finalized ${monthFinalizedItems.length} នាក់`
                   : ''}
-                ។ អ្នកអាចពិនិត្យនៅជំហានទី ២ ឬចុចគណនាឡើងវិញបើមានការកែវត្តមាន។
+                ។ អ្នកអាចពិនិត្យនៅជំហានទី ២ ឬចុចគណនាឡើងវិញដើម្បីកែតួលេខបុគ្គលិកមុនរក្សាទុក។
               </span>
             </div>
             <button
@@ -267,12 +316,12 @@ export const PayrollStep1Generate: React.FC<PayrollStep1GenerateProps> = ({
         ) : null}
       </form>
 
-      {/* Clean 4-Column KPI Strip */}
+      {/* Clean 4-Column KPI Strip (Live updates while editing staged drafts) */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
         <div className="p-4 rounded-2xl bg-white border border-slate-200">
           <span className="text-[13px] text-slate-600 font-bold block">បុគ្គលិកក្នុងខែ {monthVal}</span>
           <div className="text-2xl font-bold font-mono tabular-nums text-slate-900 mt-1">
-            {monthPayroll.length} <span className="text-sm font-sans font-semibold text-slate-600">នាក់</span>
+            {displayedCount} <span className="text-sm font-sans font-semibold text-slate-600">នាក់</span>
           </div>
         </div>
         <div className="p-4 rounded-2xl bg-white border border-slate-200">
@@ -286,6 +335,11 @@ export const PayrollStep1Generate: React.FC<PayrollStep1GenerateProps> = ({
           <div className="text-xl font-bold font-mono tabular-nums text-rose-700 mt-1">
             - {formatMoney(periodTotals.deductions)}
           </div>
+          {periodTotals.lateDeduction > 0 && (
+            <div className="text-[12px] font-mono tabular-nums text-amber-800 mt-0.5">
+              មកយឺត -{formatMoney(periodTotals.lateDeduction)}
+            </div>
+          )}
         </div>
         <div className="p-4 rounded-2xl bg-white border border-slate-200">
           <span className="text-[13px] text-slate-600 font-bold block">សរុបសុទ្ធត្រូវបើក (Net Pay)</span>
@@ -295,135 +349,340 @@ export const PayrollStep1Generate: React.FC<PayrollStep1GenerateProps> = ({
         </div>
       </div>
 
-      {/* Full-Width Preview Table */}
+      {/* Full-Width Preview / Inline Edit Table */}
       <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
         <div className="p-4 sm:p-5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h4 className="font-bold text-slate-900 text-base">
-              លទ្ធផលគណនាប្រាក់ខែបឋម ({monthVal})
+              {isStagingMode
+                ? `តារាងកែប្រែប្រាក់ខែមុនរក្សាទុក (${monthVal})`
+                : `លទ្ធផលគណនាប្រាក់ខែបឋម (${monthVal})`}
             </h4>
             <p className="text-[13.5px] text-slate-600 mt-0.5">
-              Draft {monthDrafts.length} នាក់ · Finalized {monthFinalizedItems.length} នាក់
+              {isStagingMode
+                ? `កែតួលេខផ្ទាល់ក្នុងតារាង (${stagedDrafts?.length ?? 0} នាក់) · Net Salary គណនាដោយស្វ័យប្រវត្តិ · ចេញក្រោយម៉ោងមិនគិត OT ស្វ័យប្រវត្តិ`
+                : `Draft ${monthDrafts.length} នាក់ · Finalized ${monthFinalizedItems.length} នាក់`}
             </p>
           </div>
 
-          {monthPayroll.length > 0 && (
-            <button
-              type="button"
-              onClick={() => onSetActiveStep('step2')}
-              className="min-h-[42px] px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-[13.5px] inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
-            >
-              <span>បន្តទៅជំហានទី ២ · ពិនិត្យ &amp; ផ្ញើ Payslip</span>
-              <ArrowRight className="w-4 h-4 shrink-0" />
-            </button>
+          {isStagingMode ? (
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={onDiscardStagedDrafts}
+                className="min-h-[42px] px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 font-bold text-[13.5px] inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+              >
+                <RotateCcw className="w-4 h-4 shrink-0" />
+                <span>បោះបង់</span>
+              </button>
+              <button
+                type="button"
+                onClick={onSaveStagedDrafts}
+                className="min-h-[42px] px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[13.5px] inline-flex items-center gap-2 whitespace-nowrap cursor-pointer shadow-xs"
+              >
+                <Check className="w-4 h-4 shrink-0" />
+                <span>រក្សាទុកប្រាក់ខែ ({stagedDrafts?.length ?? 0} នាក់)</span>
+              </button>
+            </div>
+          ) : (
+            monthPayroll.length > 0 && (
+              <button
+                type="button"
+                onClick={() => onSetActiveStep('step2')}
+                className="min-h-[42px] px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-[13.5px] inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+              >
+                <span>បន្តទៅជំហានទី ២ · ពិនិត្យ &amp; ផ្ញើ Payslip</span>
+                <ArrowRight className="w-4 h-4 shrink-0" />
+              </button>
+            )
           )}
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-[13.5px] border-collapse">
-            <thead>
-              <tr className="bg-slate-50 text-slate-700 text-[13px] font-bold border-b border-slate-200 whitespace-nowrap">
-                <th className="py-3.5 px-4">កូដ</th>
-                <th className="py-3.5 px-4">ឈ្មោះបុគ្គលិក</th>
-                <th className="py-3.5 px-4">នាយកដ្ឋាន</th>
-                <th className="py-3.5 px-4 text-center">ថ្ងៃធ្វើការ</th>
-                <th className="py-3.5 px-4 text-right">Base Salary</th>
-                <th className="py-3.5 px-4 text-right">ប្រាក់/ថ្ងៃ</th>
-                <th className="py-3.5 px-4 text-right">បន្ថែម / OT</th>
-                <th className="py-3.5 px-4 text-right">កាត់ទុកសរុប</th>
-                <th className="py-3.5 px-4 text-right">ប្រាក់ខែសុទ្ធ (Net)</th>
-                <th className="py-3.5 px-4">ស្ថានភាព</th>
-                <th className="py-3.5 px-4 text-center">មើល</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {monthPayroll.length > 0 ? (
-                monthPayroll.map((p) => {
-                  const rowDaysInMonth = getDaysInMonth(p.month_year);
-                  const dailyRate =
-                    rowDaysInMonth > 0
-                      ? roundUpSalaryKHR((Number(p.base_salary) || 0) / rowDaysInMonth)
-                      : 0;
-                  const extra = (Number(p.allowances) || 0) + (Number(p.ot_pay) || 0);
-                  const deduct =
-                    (Number(p.nssf_deduction) || 0) +
-                    (Number(p.tax_deduction) || 0) +
-                    (Number(p.loan_deduction) || 0) +
-                    (Number(p.other_deductions) || 0);
-                  return (
-                    <tr key={p.id} className="hover:bg-slate-50/70 transition-colors">
-                      <td className="py-3 px-4 font-mono font-bold text-indigo-600 whitespace-nowrap">
-                        {p.emp_id}
-                      </td>
-                      <td className="py-3 px-4 font-semibold text-slate-900 whitespace-nowrap">
-                        {p.emp_name}
-                      </td>
-                      <td className="py-3 px-4 text-slate-600 whitespace-nowrap">
-                        {p.department}
-                      </td>
-                      <td className="py-3 px-4 text-center font-mono tabular-nums font-bold text-slate-800 whitespace-nowrap">
-                        <div>
-                          {p.days_worked} / {rowDaysInMonth} ថ្ងៃ
-                        </div>
-                        {((p.paid_day_off_days ?? 0) > 0 || (p.scan_days ?? 0) > 0) && (
-                          <div className="text-[12px] font-medium text-sky-700 mt-0.5">
-                            ស្កេន {p.scan_days ?? 0}
-                            {(p.paid_day_off_days ?? 0) > 0 ? ` + Off ${p.paid_day_off_days}` : ''}
-                          </div>
-                        )}
-                        {(p.unpaid_day_off_days ?? 0) > 0 && (
-                          <div className="text-[12px] font-medium text-amber-800">
-                            Off លើសកូតា {p.unpaid_day_off_days}
-                          </div>
-                        )}
-                      </td>
-                      <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-800 whitespace-nowrap">
-                        {formatMoney(p.base_salary)}
-                      </td>
-                      <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
-                        {formatMoney(dailyRate)}
-                      </td>
-                      <td className="py-3 px-4 text-right font-mono tabular-nums text-emerald-700 whitespace-nowrap">
-                        +{formatMoney(extra)}
-                      </td>
-                      <td className="py-3 px-4 text-right font-mono tabular-nums text-rose-700 whitespace-nowrap">
-                        <div>-{formatMoney(deduct)}</div>
-                        {Number(p.loan_deduction) > 0 && (
-                          <div className="text-[12px] text-amber-800 font-medium">
-                            កម្ចី -{formatMoney(p.loan_deduction)}
-                          </div>
-                        )}
-                      </td>
-                      <td className="py-3 px-4 text-right font-mono tabular-nums font-bold text-emerald-700 whitespace-nowrap">
-                        {formatMoney(p.net_salary)}
-                      </td>
-                      <td className="py-3 px-4 whitespace-nowrap">
-                        <PayrollStatusBadge item={p} />
-                      </td>
-                      <td className="py-3 px-4 text-center whitespace-nowrap">
-                        <button
-                          type="button"
-                          onClick={() => onSelectPayslip(p)}
-                          className="min-h-[36px] px-3 py-1 rounded-lg text-slate-700 hover:text-indigo-700 hover:bg-indigo-50 inline-flex items-center gap-1.5 text-[13px] font-bold cursor-pointer"
-                        >
-                          <Eye className="w-4 h-4" />
-                          <span>Payslip</span>
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })
-              ) : (
-                <tr>
-                  <td colSpan={11} className="py-14 px-6 text-center text-sm text-slate-600">
-                    មិនទាន់មានទិន្នន័យគណនាសម្រាប់ខែ {monthVal} ទេ — សូមចុចប៊ូតុង{' '}
-                    <strong className="text-slate-800">គណនា Payroll ({monthVal})</strong> ខាងលើ។
-                  </td>
+        {isStagingMode && stagedDrafts ? (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-[13px] border-collapse">
+              <thead>
+                <tr className="bg-slate-50 text-slate-700 text-[12.5px] font-bold border-b border-slate-200 whitespace-nowrap">
+                  <th className="py-3 px-3">បុគ្គលិក</th>
+                  <th className="py-3 px-2.5 text-center">ថ្ងៃធ្វើការ</th>
+                  <th className="py-3 px-2.5 text-right">ប្រាក់គោល (៛)</th>
+                  <th className="py-3 px-2.5 text-right">ប្រាក់គណនា (៛)</th>
+                  <th className="py-3 px-2.5 text-right">ឧបត្ថម្ភ (៛)</th>
+                  <th className="py-3 px-2.5 text-right">OT ដោយដៃ (៛)</th>
+                  <th className="py-3 px-2.5 text-right text-amber-800">កាត់មកយឺត (៛)</th>
+                  <th className="py-3 px-2.5 text-right">ប.ស.ស (៛)</th>
+                  <th className="py-3 px-2.5 text-right">ពន្ធ (៛)</th>
+                  <th className="py-3 px-2.5 text-right">កម្ចី (៛)</th>
+                  <th className="py-3 px-2.5 text-right">កាត់ផ្សេងៗ (៛)</th>
+                  <th className="py-3 px-3 text-right">សុទ្ធ Net (៛)</th>
                 </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {stagedDrafts.map((p) => (
+                  <tr key={p.id} className="hover:bg-slate-50/70 transition-colors">
+                    <td className="py-2.5 px-3 whitespace-nowrap">
+                      <div className="font-bold text-slate-900">{p.emp_name}</div>
+                      <div className="text-[11.5px] font-mono text-indigo-700">
+                        {p.emp_id} · {p.department}
+                      </div>
+                    </td>
+                    <td className="py-2.5 px-2.5 whitespace-nowrap">
+                      <input
+                        type="number"
+                        min={0}
+                        max={daysInMonth}
+                        step={0.25}
+                        aria-label={`ថ្ងៃធ្វើការ ${p.emp_name}`}
+                        value={p.days_worked}
+                        onChange={(e) =>
+                          onUpdateStagedField(p.emp_id, 'days_worked', Number(e.target.value))
+                        }
+                        className="w-20 min-h-[36px] px-2 py-1 rounded-lg border border-slate-300 text-right font-mono tabular-nums text-[13px] bg-white focus:outline-none focus:border-indigo-600"
+                      />
+                    </td>
+                    <td className="py-2.5 px-2.5 whitespace-nowrap">
+                      <input
+                        type="number"
+                        min={0}
+                        step={100}
+                        aria-label={`ប្រាក់គោល ${p.emp_name}`}
+                        value={p.base_salary}
+                        onChange={(e) =>
+                          onUpdateStagedField(p.emp_id, 'base_salary', Number(e.target.value))
+                        }
+                        className="w-28 min-h-[36px] px-2 py-1 rounded-lg border border-slate-300 text-right font-mono tabular-nums text-[13px] bg-white focus:outline-none focus:border-indigo-600"
+                      />
+                    </td>
+                    <td className="py-2.5 px-2.5 whitespace-nowrap">
+                      <input
+                        type="number"
+                        min={0}
+                        step={100}
+                        aria-label={`ប្រាក់គណនា ${p.emp_name}`}
+                        value={p.calculated_salary}
+                        onChange={(e) =>
+                          onUpdateStagedField(p.emp_id, 'calculated_salary', Number(e.target.value))
+                        }
+                        className="w-28 min-h-[36px] px-2 py-1 rounded-lg border border-slate-300 text-right font-mono tabular-nums text-[13px] bg-white focus:outline-none focus:border-indigo-600"
+                      />
+                    </td>
+                    <td className="py-2.5 px-2.5 whitespace-nowrap">
+                      <input
+                        type="number"
+                        min={0}
+                        step={100}
+                        aria-label={`ឧបត្ថម្ភ ${p.emp_name}`}
+                        value={p.allowances}
+                        onChange={(e) =>
+                          onUpdateStagedField(p.emp_id, 'allowances', Number(e.target.value))
+                        }
+                        className="w-24 min-h-[36px] px-2 py-1 rounded-lg border border-slate-300 text-right font-mono tabular-nums text-[13px] bg-white focus:outline-none focus:border-indigo-600"
+                      />
+                    </td>
+                    <td className="py-2.5 px-2.5 whitespace-nowrap">
+                      <input
+                        type="number"
+                        min={0}
+                        step={100}
+                        aria-label={`OT ${p.emp_name}`}
+                        value={p.ot_pay}
+                        onChange={(e) =>
+                          onUpdateStagedField(p.emp_id, 'ot_pay', Number(e.target.value))
+                        }
+                        className="w-24 min-h-[36px] px-2 py-1 rounded-lg border border-slate-300 text-right font-mono tabular-nums text-[13px] bg-white focus:outline-none focus:border-indigo-600"
+                      />
+                    </td>
+                    <td className="py-2.5 px-2.5 whitespace-nowrap">
+                      <input
+                        type="number"
+                        min={0}
+                        step={100}
+                        aria-label={`កាត់មកយឺត ${p.emp_name}`}
+                        value={p.late_deduction ?? 0}
+                        onChange={(e) =>
+                          onUpdateStagedField(p.emp_id, 'late_deduction', Number(e.target.value))
+                        }
+                        className="w-24 min-h-[36px] px-2 py-1 rounded-lg border border-amber-300 bg-amber-50/50 text-right font-mono tabular-nums text-[13px] text-amber-900 focus:outline-none focus:border-amber-600"
+                      />
+                      {(p.late_minutes_total ?? 0) > 0 && (
+                        <div className="text-[11px] font-mono text-amber-800 text-right mt-0.5">
+                          យឺត {p.late_minutes_total} នាទី
+                        </div>
+                      )}
+                    </td>
+                    <td className="py-2.5 px-2.5 whitespace-nowrap">
+                      <input
+                        type="number"
+                        min={0}
+                        step={100}
+                        aria-label={`បសស ${p.emp_name}`}
+                        value={p.nssf_deduction}
+                        onChange={(e) =>
+                          onUpdateStagedField(p.emp_id, 'nssf_deduction', Number(e.target.value))
+                        }
+                        className="w-24 min-h-[36px] px-2 py-1 rounded-lg border border-slate-300 text-right font-mono tabular-nums text-[13px] bg-white focus:outline-none focus:border-indigo-600"
+                      />
+                    </td>
+                    <td className="py-2.5 px-2.5 whitespace-nowrap">
+                      <input
+                        type="number"
+                        min={0}
+                        step={100}
+                        aria-label={`ពន្ធ ${p.emp_name}`}
+                        value={p.tax_deduction}
+                        onChange={(e) =>
+                          onUpdateStagedField(p.emp_id, 'tax_deduction', Number(e.target.value))
+                        }
+                        className="w-24 min-h-[36px] px-2 py-1 rounded-lg border border-slate-300 text-right font-mono tabular-nums text-[13px] bg-white focus:outline-none focus:border-indigo-600"
+                      />
+                    </td>
+                    <td className="py-2.5 px-2.5 whitespace-nowrap">
+                      <input
+                        type="number"
+                        min={0}
+                        step={100}
+                        aria-label={`កម្ចី ${p.emp_name}`}
+                        value={p.loan_deduction}
+                        onChange={(e) =>
+                          onUpdateStagedField(p.emp_id, 'loan_deduction', Number(e.target.value))
+                        }
+                        className="w-24 min-h-[36px] px-2 py-1 rounded-lg border border-slate-300 text-right font-mono tabular-nums text-[13px] bg-white focus:outline-none focus:border-indigo-600"
+                      />
+                    </td>
+                    <td className="py-2.5 px-2.5 whitespace-nowrap">
+                      <input
+                        type="number"
+                        min={0}
+                        step={100}
+                        aria-label={`កាត់ផ្សេងៗ ${p.emp_name}`}
+                        value={p.other_deductions}
+                        onChange={(e) =>
+                          onUpdateStagedField(p.emp_id, 'other_deductions', Number(e.target.value))
+                        }
+                        className="w-24 min-h-[36px] px-2 py-1 rounded-lg border border-slate-300 text-right font-mono tabular-nums text-[13px] bg-white focus:outline-none focus:border-indigo-600"
+                      />
+                    </td>
+                    <td className="py-2.5 px-3 text-right font-mono tabular-nums font-bold text-emerald-700 whitespace-nowrap">
+                      {formatMoney(p.net_salary)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-[13.5px] border-collapse">
+              <thead>
+                <tr className="bg-slate-50 text-slate-700 text-[13px] font-bold border-b border-slate-200 whitespace-nowrap">
+                  <th className="py-3.5 px-4">កូដ</th>
+                  <th className="py-3.5 px-4">ឈ្មោះបុគ្គលិក</th>
+                  <th className="py-3.5 px-4">នាយកដ្ឋាន</th>
+                  <th className="py-3.5 px-4 text-center">ថ្ងៃធ្វើការ</th>
+                  <th className="py-3.5 px-4 text-right">Base Salary</th>
+                  <th className="py-3.5 px-4 text-right">ប្រាក់/ថ្ងៃ</th>
+                  <th className="py-3.5 px-4 text-right">បន្ថែម / OT</th>
+                  <th className="py-3.5 px-4 text-right text-amber-800">កាត់មកយឺត</th>
+                  <th className="py-3.5 px-4 text-right">កាត់ទុកសរុប</th>
+                  <th className="py-3.5 px-4 text-right">ប្រាក់ខែសុទ្ធ (Net)</th>
+                  <th className="py-3.5 px-4">ស្ថានភាព</th>
+                  <th className="py-3.5 px-4 text-center">មើល</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {monthPayroll.length > 0 ? (
+                  monthPayroll.map((p) => {
+                    const rowDaysInMonth = getDaysInMonth(p.month_year);
+                    const dailyRate =
+                      rowDaysInMonth > 0
+                        ? roundUpSalaryKHR((Number(p.base_salary) || 0) / rowDaysInMonth)
+                        : 0;
+                    const extra = (Number(p.allowances) || 0) + (Number(p.ot_pay) || 0);
+                    const lateDed = Number(p.late_deduction) || 0;
+                    const deduct = computeItemTotalDeductions(p);
+                    return (
+                      <tr key={p.id} className="hover:bg-slate-50/70 transition-colors">
+                        <td className="py-3 px-4 font-mono font-bold text-indigo-600 whitespace-nowrap">
+                          {p.emp_id}
+                        </td>
+                        <td className="py-3 px-4 font-semibold text-slate-900 whitespace-nowrap">
+                          {p.emp_name}
+                        </td>
+                        <td className="py-3 px-4 text-slate-600 whitespace-nowrap">
+                          {p.department}
+                        </td>
+                        <td className="py-3 px-4 text-center font-mono tabular-nums font-bold text-slate-800 whitespace-nowrap">
+                          <div>
+                            {p.days_worked} / {rowDaysInMonth} ថ្ងៃ
+                          </div>
+                          {((p.paid_day_off_days ?? 0) > 0 || (p.scan_days ?? 0) > 0) && (
+                            <div className="text-[12px] font-medium text-sky-700 mt-0.5">
+                              ស្កេន {p.scan_days ?? 0}
+                              {(p.paid_day_off_days ?? 0) > 0 ? ` + Off ${p.paid_day_off_days}` : ''}
+                            </div>
+                          )}
+                          {(p.unpaid_day_off_days ?? 0) > 0 && (
+                            <div className="text-[12px] font-medium text-amber-800">
+                              Off លើសកូតា {p.unpaid_day_off_days}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-800 whitespace-nowrap">
+                          {formatMoney(p.base_salary)}
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                          {formatMoney(dailyRate)}
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono tabular-nums text-emerald-700 whitespace-nowrap">
+                          +{formatMoney(extra)}
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono tabular-nums text-amber-800 whitespace-nowrap">
+                          <div>{lateDed > 0 ? `-${formatMoney(lateDed)}` : formatMoney(0)}</div>
+                          {(p.late_minutes_total ?? 0) > 0 && (
+                            <div className="text-[11.5px] text-slate-500">
+                              {p.late_minutes_total} នាទី
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono tabular-nums text-rose-700 whitespace-nowrap">
+                          <div>-{formatMoney(deduct)}</div>
+                          {Number(p.loan_deduction) > 0 && (
+                            <div className="text-[12px] text-amber-800 font-medium">
+                              កម្ចី -{formatMoney(p.loan_deduction)}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 text-right font-mono tabular-nums font-bold text-emerald-700 whitespace-nowrap">
+                          {formatMoney(p.net_salary)}
+                        </td>
+                        <td className="py-3 px-4 whitespace-nowrap">
+                          <PayrollStatusBadge item={p} />
+                        </td>
+                        <td className="py-3 px-4 text-center whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => onSelectPayslip(p)}
+                            className="min-h-[36px] px-3 py-1 rounded-lg text-slate-700 hover:text-indigo-700 hover:bg-indigo-50 inline-flex items-center gap-1.5 text-[13px] font-bold cursor-pointer"
+                          >
+                            <Eye className="w-4 h-4" />
+                            <span>Payslip</span>
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })
+                ) : (
+                  <tr>
+                    <td colSpan={12} className="py-14 px-6 text-center text-sm text-slate-600">
+                      មិនទាន់មានទិន្នន័យគណនាសម្រាប់ខែ {monthVal} ទេ — សូមចុចប៊ូតុង{' '}
+                      <strong className="text-slate-800">គណនា Payroll ({monthVal})</strong> ខាងលើ។
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
     </div>
   );

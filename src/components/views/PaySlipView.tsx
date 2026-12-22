@@ -343,7 +343,8 @@ export const PaySlipView: React.FC<PaySlipViewProps> = ({
     : 0;
 
   const totalDeductions = selectedSlip
-    ? (Number(selectedSlip.nssf_deduction) || 0) +
+    ? (Number(selectedSlip.late_deduction) || 0) +
+      (Number(selectedSlip.nssf_deduction) || 0) +
       (Number(selectedSlip.tax_deduction) || 0) +
       (Number(selectedSlip.loan_deduction) || 0) +
       (Number(selectedSlip.other_deductions) || 0)

@@ -144,6 +144,19 @@ export const PayslipPreviewModal: React.FC<PayslipPreviewModalProps> = ({
                     </td>
                   </tr>
                   <tr>
+                    <td className="py-2.5 px-3.5 text-slate-800">
+                      កាត់ប្រាក់មកយឺត (Late Deduction)
+                      {Number(payslip.late_minutes_total) > 0 && (
+                        <span className="ml-1.5 font-mono text-xs text-slate-500">
+                          ({payslip.late_minutes_total} នាទី)
+                        </span>
+                      )}
+                    </td>
+                    <td className="py-2.5 px-3.5 text-right font-mono tabular-nums text-amber-800 font-semibold">
+                      - {formatMoney(Number(payslip.late_deduction) || 0)}
+                    </td>
+                  </tr>
+                  <tr>
                     <td className="py-2.5 px-3.5 text-slate-800">ប្រាក់កាត់វិភាគទាន ប.ស.ស (NSSF)</td>
                     <td className="py-2.5 px-3.5 text-right font-mono tabular-nums text-rose-700 font-semibold">
                       -{' '}
@@ -308,6 +321,19 @@ const PayslipModalPrintPortal: React.FC<PayslipModalPrintPortalProps> = ({
               <td className="py-2.5 px-3.5 text-slate-800">ប្រាក់ថែមម៉ោង (OT Pay)</td>
               <td className="py-2.5 px-3.5 text-right font-mono tabular-nums text-emerald-700 font-semibold">
                 + {formatMoney(payslip.ot_pay || 0)}
+              </td>
+            </tr>
+            <tr>
+              <td className="py-2.5 px-3.5 text-slate-800">
+                កាត់ប្រាក់មកយឺត (Late Deduction)
+                {Number(payslip.late_minutes_total) > 0 && (
+                  <span className="ml-1.5 font-mono text-[11.5px] text-slate-500">
+                    ({payslip.late_minutes_total} នាទី)
+                  </span>
+                )}
+              </td>
+              <td className="py-2.5 px-3.5 text-right font-mono tabular-nums text-amber-800 font-semibold">
+                - {formatMoney(Number(payslip.late_deduction) || 0)}
               </td>
             </tr>
             <tr>

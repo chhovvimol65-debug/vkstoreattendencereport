@@ -116,6 +116,11 @@ export const PaySlipDailyTab: React.FC<PaySlipDailyTabProps> = ({
         <div className="text-xs text-slate-500 font-mono tabular-nums mt-1">
           +{formatMoney(dailyLedger.estimatedAllowance)} · -
           {formatMoney(dailyLedger.estimatedNssf)} ប.ស.ស
+          {dailyLedger.estimatedLateDeduction > 0 && (
+            <span className="block text-amber-800">
+              -{formatMoney(dailyLedger.estimatedLateDeduction)} មកយឺត ({dailyLedger.totalLateMinutes} នាទី)
+            </span>
+          )}
         </div>
       </div>
     </div>
@@ -261,6 +266,12 @@ export const PaySlipDailyTab: React.FC<PaySlipDailyTabProps> = ({
             <div className="text-sm font-bold font-mono tabular-nums text-emerald-700">
               +{formatMoney(selectedDayEntry.dailyAmount)}
             </div>
+            {(selectedDayEntry.lateMinutes ?? 0) > 0 && (
+              <div className="text-xs text-amber-800 font-mono tabular-nums">
+                យឺត {selectedDayEntry.lateMinutes ?? 0} នាទី · កាត់ប៉ាន់ស្មាន -
+                {formatMoney(selectedDayEntry.estimatedLateDeduction ?? 0)}
+              </div>
+            )}
             <div className="text-xs text-slate-500 font-mono tabular-nums">
               សន្សំយោងត្រឹមថ្ងៃនេះ៖ {formatMoney(selectedDayEntry.cumulativeAmount)}
             </div>
@@ -319,6 +330,7 @@ export const PaySlipDailyTab: React.FC<PaySlipDailyTabProps> = ({
                 <th className="py-2.5 px-4 font-semibold">ម៉ោង Scan ចូល – ចេញ</th>
                 <th className="py-2.5 px-4 font-semibold">ស្ថានភាព &amp; មូលហេតុ</th>
                 <th className="py-2.5 px-4 font-semibold text-right">មេគុណ</th>
+                <th className="py-2.5 px-4 font-semibold text-right text-amber-800">កាត់មកយឺត</th>
                 <th className="py-2.5 px-4 font-semibold text-right">ប្រាក់ប្រចាំថ្ងៃ</th>
                 <th className="py-2.5 px-4 font-semibold text-right">បូកយោងបន្ត</th>
               </tr>
@@ -356,6 +368,22 @@ export const PaySlipDailyTab: React.FC<PaySlipDailyTabProps> = ({
                     </td>
                     <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-700">
                       {entry.weight} ថ្ងៃ
+                    </td>
+                    <td className="py-2.5 px-4 text-right font-mono tabular-nums text-amber-800 whitespace-nowrap">
+                      {(entry.estimatedLateDeduction ?? 0) > 0 ? (
+                        <div>
+                          -{formatMoney(entry.estimatedLateDeduction ?? 0)}
+                          <span className="block text-[11px] text-slate-500">
+                            {entry.lateMinutes ?? 0} នាទី
+                          </span>
+                        </div>
+                      ) : (entry.lateMinutes ?? 0) > 0 ? (
+                        <span className="text-xs text-slate-500">
+                          {entry.lateMinutes ?? 0} នាទី (Grace)
+                        </span>
+                      ) : (
+                        '0 ៛'
+                      )}
                     </td>
                     <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold text-emerald-700">
                       {entry.dailyAmount > 0 ? `+${formatMoney(entry.dailyAmount)}` : '0 ៛'}

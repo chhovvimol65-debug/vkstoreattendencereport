@@ -144,6 +144,8 @@ CREATE TABLE IF NOT EXISTS public.payroll (
   calculated_salary double precision NOT NULL DEFAULT 0,
   allowances double precision NOT NULL DEFAULT 0,
   ot_pay double precision NOT NULL DEFAULT 0,
+  late_minutes_total integer NOT NULL DEFAULT 0,
+  late_deduction double precision NOT NULL DEFAULT 0,
   nssf_deduction double precision NOT NULL DEFAULT 0,
   tax_deduction double precision NOT NULL DEFAULT 0,
   loan_deduction double precision NOT NULL DEFAULT 0,
@@ -180,6 +182,8 @@ CREATE TABLE IF NOT EXISTS public.payroll_history (
   calculated_salary double precision NOT NULL DEFAULT 0,
   allowances double precision NOT NULL DEFAULT 0,
   ot_pay double precision NOT NULL DEFAULT 0,
+  late_minutes_total integer NOT NULL DEFAULT 0,
+  late_deduction double precision NOT NULL DEFAULT 0,
   nssf_deduction double precision NOT NULL DEFAULT 0,
   tax_deduction double precision NOT NULL DEFAULT 0,
   loan_deduction double precision NOT NULL DEFAULT 0,
@@ -338,7 +342,9 @@ ALTER TABLE IF EXISTS public.payroll
   ADD COLUMN IF NOT EXISTS scan_days double precision NOT NULL DEFAULT 0,
   ADD COLUMN IF NOT EXISTS paid_leave_days double precision NOT NULL DEFAULT 0,
   ADD COLUMN IF NOT EXISTS paid_day_off_days double precision NOT NULL DEFAULT 0,
-  ADD COLUMN IF NOT EXISTS unpaid_day_off_days double precision NOT NULL DEFAULT 0;
+  ADD COLUMN IF NOT EXISTS unpaid_day_off_days double precision NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS late_minutes_total integer NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS late_deduction double precision NOT NULL DEFAULT 0;
 
 CREATE INDEX IF NOT EXISTS idx_payroll_month_emp
   ON public.payroll (month_year DESC, emp_id);
@@ -350,7 +356,9 @@ ALTER TABLE IF EXISTS public.payroll_history
   ADD COLUMN IF NOT EXISTS scan_days double precision NOT NULL DEFAULT 0,
   ADD COLUMN IF NOT EXISTS paid_leave_days double precision NOT NULL DEFAULT 0,
   ADD COLUMN IF NOT EXISTS paid_day_off_days double precision NOT NULL DEFAULT 0,
-  ADD COLUMN IF NOT EXISTS unpaid_day_off_days double precision NOT NULL DEFAULT 0;
+  ADD COLUMN IF NOT EXISTS unpaid_day_off_days double precision NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS late_minutes_total integer NOT NULL DEFAULT 0,
+  ADD COLUMN IF NOT EXISTS late_deduction double precision NOT NULL DEFAULT 0;
 
 CREATE INDEX IF NOT EXISTS idx_payroll_history_month_emp
   ON public.payroll_history (month_year DESC, emp_id);
@@ -3559,6 +3567,8 @@ DECLARE
   v_calculated_salary double precision := greatest(0, coalesce((p_payload->>'calculated_salary')::double precision, 0));
   v_allowances double precision := greatest(0, coalesce((p_payload->>'allowances')::double precision, 0));
   v_ot_pay double precision := greatest(0, coalesce((p_payload->>'ot_pay')::double precision, 0));
+  v_late_minutes_total integer := greatest(0, coalesce((p_payload->>'late_minutes_total')::integer, 0));
+  v_late_deduction double precision := greatest(0, coalesce((p_payload->>'late_deduction')::double precision, 0));
   v_nssf_deduction double precision := greatest(0, coalesce((p_payload->>'nssf_deduction')::double precision, 0));
   v_tax_deduction double precision := greatest(0, coalesce((p_payload->>'tax_deduction')::double precision, 0));
   v_loan_deduction double precision := greatest(0, coalesce((p_payload->>'loan_deduction')::double precision, 0));
@@ -3568,7 +3578,7 @@ BEGIN
   v_net_salary := greatest(
     0,
     v_calculated_salary + v_allowances + v_ot_pay
-      - v_nssf_deduction - v_tax_deduction - v_loan_deduction - v_other_deductions
+      - v_late_deduction - v_nssf_deduction - v_tax_deduction - v_loan_deduction - v_other_deductions
   );
 
   IF p_action = 'review_payslip' THEN
@@ -3671,6 +3681,8 @@ BEGIN
       calculated_salary = v_calculated_salary,
       allowances = v_allowances,
       ot_pay = v_ot_pay,
+      late_minutes_total = v_late_minutes_total,
+      late_deduction = v_late_deduction,
       nssf_deduction = v_nssf_deduction,
       tax_deduction = v_tax_deduction,
       loan_deduction = v_loan_deduction,
@@ -3694,6 +3706,7 @@ BEGIN
           payroll_id, emp_id, emp_name, department, month_year, from_date, to_date,
           days_worked, scan_days, paid_leave_days, paid_day_off_days, unpaid_day_off_days,
           total_hours, base_salary, calculated_salary, allowances, ot_pay,
+          late_minutes_total, late_deduction,
           nssf_deduction, tax_deduction, loan_deduction, other_deductions, net_salary,
           status, payment_status, review_status, sent_to_employee, sent_at, sent_by,
           reviewed_at, employee_comment
@@ -3702,6 +3715,7 @@ BEGIN
           p_payload->>'month_year', v_pay.from_date, v_pay.to_date,
           v_days_worked, v_scan_days, v_paid_leave_days, v_paid_day_off_days, v_unpaid_day_off_days,
           v_total_hours, v_base_salary, v_calculated_salary, v_allowances, v_ot_pay,
+          v_late_minutes_total, v_late_deduction,
           v_nssf_deduction, v_tax_deduction, v_loan_deduction, v_other_deductions, v_net_salary,
           v_target_status,
           coalesce(p_payload->>'payment_status', 'Pending'),
@@ -3717,6 +3731,7 @@ BEGIN
           id, payroll_id, emp_id, emp_name, department, month_year, from_date, to_date,
           days_worked, scan_days, paid_leave_days, paid_day_off_days, unpaid_day_off_days,
           total_hours, base_salary, calculated_salary, allowances, ot_pay,
+          late_minutes_total, late_deduction,
           nssf_deduction, tax_deduction, loan_deduction, other_deductions, net_salary,
           status, payment_status, review_status, sent_to_employee, sent_at, sent_by,
           reviewed_at, employee_comment
@@ -3725,6 +3740,7 @@ BEGIN
           p_payload->>'department', p_payload->>'month_year', v_pay.from_date, v_pay.to_date,
           v_days_worked, v_scan_days, v_paid_leave_days, v_paid_day_off_days, v_unpaid_day_off_days,
           v_total_hours, v_base_salary, v_calculated_salary, v_allowances, v_ot_pay,
+          v_late_minutes_total, v_late_deduction,
           v_nssf_deduction, v_tax_deduction, v_loan_deduction, v_other_deductions, v_net_salary,
           v_target_status,
           coalesce(p_payload->>'payment_status', 'Pending'),
@@ -3764,6 +3780,7 @@ BEGIN
         archive_id, emp_id, name, emp_name, department, month_year, from_date, to_date,
         days_worked, scan_days, paid_leave_days, paid_day_off_days, unpaid_day_off_days,
         total_hours, base_salary, calculated_salary, allowances, ot_pay,
+        late_minutes_total, late_deduction,
         nssf_deduction, tax_deduction, loan_deduction, other_deductions, net_salary,
         review_status, finalized_date, status
       ) VALUES (
@@ -3772,6 +3789,7 @@ BEGIN
         p_payload->>'month_year', v_hist.from_date, v_hist.to_date,
         v_days_worked, v_scan_days, v_paid_leave_days, v_paid_day_off_days, v_unpaid_day_off_days,
         v_total_hours, v_base_salary, v_calculated_salary, v_allowances, v_ot_pay,
+        v_late_minutes_total, v_late_deduction,
         v_nssf_deduction, v_tax_deduction, v_loan_deduction, v_other_deductions, v_net_salary,
         coalesce(p_payload->>'review_status', 'Approved'),
         coalesce((p_payload->>'finalized_date')::timestamptz, now()),
@@ -3782,6 +3800,7 @@ BEGIN
         id, archive_id, emp_id, name, emp_name, department, month_year, from_date, to_date,
         days_worked, scan_days, paid_leave_days, paid_day_off_days, unpaid_day_off_days,
         total_hours, base_salary, calculated_salary, allowances, ot_pay,
+        late_minutes_total, late_deduction,
         nssf_deduction, tax_deduction, loan_deduction, other_deductions, net_salary,
         review_status, finalized_date, status
       ) VALUES (
@@ -3790,6 +3809,7 @@ BEGIN
         p_payload->>'month_year', v_hist.from_date, v_hist.to_date,
         v_days_worked, v_scan_days, v_paid_leave_days, v_paid_day_off_days, v_unpaid_day_off_days,
         v_total_hours, v_base_salary, v_calculated_salary, v_allowances, v_ot_pay,
+        v_late_minutes_total, v_late_deduction,
         v_nssf_deduction, v_tax_deduction, v_loan_deduction, v_other_deductions, v_net_salary,
         coalesce(p_payload->>'review_status', 'Approved'),
         coalesce((p_payload->>'finalized_date')::timestamptz, now()),

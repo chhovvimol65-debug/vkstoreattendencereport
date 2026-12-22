@@ -232,6 +232,31 @@ export const PayrollAdjustModal: React.FC<PayrollAdjustModalProps> = ({
               )}
             />
             <FormFieldError message={adjustErrors.ot_pay} />
+            <p className="text-[12px] text-slate-500 mt-1">
+              ចេញក្រោយម៉ោងមិនគិត OT ស្វ័យប្រវត្តិទេ (0 ៛) លុះត្រាកំណត់ដោយ Admin។
+            </p>
+          </div>
+
+          <div>
+            <label htmlFor="adjust-late-deduction" className="block font-bold text-amber-900 mb-1.5">
+              កាត់ប្រាក់មកយឺត (Late Deduction ៛)
+            </label>
+            <input
+              id="adjust-late-deduction"
+              type="number"
+              min={0}
+              value={adjustForm.late_deduction}
+              aria-invalid={Boolean(adjustErrors.late_deduction)}
+              onChange={(e) => onUpdateField('late_deduction', Number(e.target.value))}
+              className={getInputValidationClass(
+                Boolean(adjustErrors.late_deduction),
+                'w-full min-h-[44px] px-3.5 py-2 rounded-xl border font-mono tabular-nums text-[15px] focus:outline-none'
+              )}
+            />
+            <FormFieldError message={adjustErrors.late_deduction} />
+            <p className="text-[12px] text-slate-600 mt-1 font-mono tabular-nums">
+              យឺតសរុបក្នុងខែ៖ {adjustingItem.late_minutes_total ?? 0} នាទី (បង្គត់ឡើង 100 ៛)
+            </p>
           </div>
 
           <div>

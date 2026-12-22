@@ -15,6 +15,7 @@ import {
   resolveActiveScannerShiftState,
   resolveEmployeeScheduleForDate,
   resolveEmployeeShiftMode,
+  timeHHMMToMinutes,
 } from '../../services/shifts';
 import { parseDayOffConfigFromSettings } from '../../services/dayOff';
 import { CameraScanner, CameraScanValidationResult } from '../CameraScanner';
@@ -616,7 +617,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
         throw makeTaggedScanError(
           'locked',
           missedFirst
-            ? `ហួសម៉ោងកំណត់ស្កេន${missedFirst.def.name} (Cutoff ${formatClockString12h(missedFirst.cutoffTime || missedFirst.def.endTime)}) ហើយ។ សូមរង់ចាំស្កេន${nextSlot.def.name} ចាប់ពីម៉ោង ${openLabel} តទៅ។`
+            ? `${missedFirst.def.name} បានផុតម៉ោងចប់វេន (${formatClockString12h(missedFirst.def.endTime)}) ហើយ។ សូមរង់ចាំស្កេន${nextSlot.def.name} ចាប់ពីម៉ោង ${openLabel} តទៅ។`
             : `មិនទាន់ដល់ម៉ោងបើកស្កេន${nextSlot.def.name} ទេ — សូមរង់ចាំដល់ម៉ោង ${openLabel}។`
         );
       }
@@ -627,12 +628,10 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
           throw makeTaggedScanError('locked', 'វេនដែលបានជ្រើសមិនត្រូវនឹងកាលវិភាគរបស់អ្នកទេ។');
         }
         if (chosenSlot.state === 'missed') {
-          const cutoffText = chosenSlot.cutoffTime
-            ? ` (បិទត្រឹមម៉ោង ${formatClockString12h(chosenSlot.cutoffTime)})`
-            : '';
+          const endText = ` (បិទត្រឹមម៉ោង ${formatClockString12h(chosenSlot.def.endTime)})`;
           throw makeTaggedScanError(
             'locked',
-            `${chosenSlot.def.name} (${formatTimeRange12h(chosenSlot.def.startTime, chosenSlot.def.endTime)}) បានផុតម៉ោងកំណត់ស្កេន${cutoffText} ហើយ — មិនអាច Scan ចូលបានទេ។`
+            `${chosenSlot.def.name} (${formatTimeRange12h(chosenSlot.def.startTime, chosenSlot.def.endTime)}) បានផុតម៉ោងចប់វេន${endText} ហើយ — មិនអាច Scan ចូលបានទេ។`
           );
         }
         if (chosenSlot.state === 'waiting') {
@@ -1032,6 +1031,32 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
             allowedRadius={allowedRadius}
             isStaff={isStaff}
             simulationMode={simulationMode}
+            lateCheckInWarning={(() => {
+              if (
+                isCheckedIn ||
+                isFinished ||
+                isWaitingForNextShift ||
+                isBlockedDayOff ||
+                todaySchedule.isFlexibleShift ||
+                !targetSlot ||
+                targetSlot.state !== 'pending'
+              ) {
+                return null;
+              }
+              const nowD = new Date(minuteBucket * 60_000);
+              const nowMins = nowD.getHours() * 60 + nowD.getMinutes();
+              const startMins = timeHHMMToMinutes(targetSlot.def.startTime);
+              const endMins = timeHHMMToMinutes(targetSlot.def.endTime);
+              const isOvernight = endMins <= startMins;
+              const isPastGrace =
+                !isOvernight && nowMins <= endMins && nowMins > startMins + todaySchedule.graceMinutes;
+              if (!targetSlot.isPastWarningCutoff && !isPastGrace) return null;
+              return {
+                shiftName: targetSlot.def.name,
+                endTime: targetSlot.def.endTime,
+                lateMinutesEstimate: Math.max(0, nowMins - startMins),
+              };
+            })()}
             onRetryGps={() => void captureRealLocation()}
           />
 

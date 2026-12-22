@@ -968,6 +968,8 @@ export interface ScannerShiftSlot {
   weightEarned: number;
   openAtTime?: string;
   cutoffTime?: string;
+  warningCutoffTime?: string;
+  isPastWarningCutoff?: boolean;
   minutesUntilOpen?: number;
   lockReason?: 'cutoff' | 'ended' | 'waiting';
 }
@@ -1349,14 +1351,20 @@ export function resolveActiveScannerShiftState(params: {
     const endMin = timeHHMMToMinutes(def.endTime);
     const isOvernight = endMin <= startMin;
     const openMin = Math.max(0, startMin - openBeforeMinutes);
-    const applyEarlyCutoff = shiftCount >= 2 && cutoffMinutes > 0;
-    const effectiveCutoffMin =
-      !isOvernight && applyEarlyCutoff
+    const effectiveCutoffMin = endMin;
+    const warningCutoffMin =
+      !isOvernight && cutoffMinutes > 0
         ? Math.min(endMin, Math.max(startMin + 1, startMin + cutoffMinutes))
         : endMin;
 
     const openAtTime = minutesToTimeHHMM(openMin);
     const cutoffTime = minutesToTimeHHMM(effectiveCutoffMin);
+    const warningCutoffTime = minutesToTimeHHMM(warningCutoffMin);
+    const isPastWarningCutoff =
+      !isOvernight &&
+      cutoffMinutes > 0 &&
+      nowMin > warningCutoffMin &&
+      nowMin <= endMin;
     let minutesUntilOpen: number | undefined;
     let lockReason: ScannerShiftSlot['lockReason'];
 
@@ -1367,12 +1375,11 @@ export function resolveActiveScannerShiftState(params: {
       state = 'checked_in';
       weightEarned = rec.status === 'Half Day' ? perShiftWeight * 0.5 : perShiftWeight;
     } else if (!isOvernight) {
-      if (nowMin > effectiveCutoffMin) {
+      if (nowMin > endMin) {
         state = 'missed';
-        lockReason =
-          applyEarlyCutoff && effectiveCutoffMin < endMin ? 'cutoff' : 'ended';
+        lockReason = 'ended';
       } else if (
-        (shiftCount >= 2 && (idx > 0 || openBeforeMinutes > 0) && nowMin < openMin)
+        shiftCount >= 2 && (idx > 0 || openBeforeMinutes > 0) && nowMin < openMin
       ) {
         state = 'waiting';
         minutesUntilOpen = Math.max(1, openMin - nowMin);
@@ -1392,6 +1399,8 @@ export function resolveActiveScannerShiftState(params: {
       weightEarned,
       openAtTime,
       cutoffTime,
+      warningCutoffTime,
+      isPastWarningCutoff,
       minutesUntilOpen,
       lockReason,
     };

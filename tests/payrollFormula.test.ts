@@ -3,13 +3,16 @@ import assert from 'node:assert/strict';
 import {
   buildEmployeeDailySalaryLedger,
   buildUnifiedEmployeePaySlips,
+  calculateEmployeeLateDeductionSummary,
   calculateEmployeeWorkedDays,
   calculatePayrollBreakdown,
   getDaysInMonth,
   roundUpSalaryKHR,
 } from '../src/utils/payrollFormula.ts';
+import { updateStagedDraftField } from '../src/components/views/payroll/payroll.logic.ts';
 import type {
   AttendanceRecord,
+  CompanyShiftConfig,
   DayOffScheduleConfig,
   Employee,
   EmployeeWeeklySchedule,
@@ -401,4 +404,154 @@ test('buildUnifiedEmployeePaySlips preserves stored archive nssf/tax and avoids 
   // Legacy residual inference rounds expected NSSF to 100 KHR (16,500)
   assert.equal(slips[2].nssf_deduction, 16_500);
   assert.equal(slips[2].tax_deduction, 0);
+});
+
+test('calculateEmployeeLateDeductionSummary deducts per-minute past grace, caps daily, rounds 520->600, and excludes day-offs', () => {
+  // 748,800 / 30 days / 480 mins = exactly 52 KHR/min
+  const baseSalary = 748_800;
+  const shiftConfig: CompanyShiftConfig = {
+    graceMinutes: 5,
+    checkInCutoffMinutes: 60,
+    nextShiftOpenBeforeMinutes: 30,
+    shift1: { id: 'shift1', name: 'Morning', startTime: '08:00', endTime: '16:00' },
+    shift2: { id: 'shift2', name: 'Afternoon', startTime: '17:00', endTime: '21:00' },
+  };
+  const dayOffConfig = makeDayOffConfig({ monthlyQuotaDays: 4 });
+
+  const attendance: AttendanceRecord[] = [
+    // Mon Nov 2: 08:05 AM (inside 5m grace) & late checkout 06:30 PM -> 0 late deduction, no auto-OT
+    makeAttendance({
+      date: '2026-11-02',
+      check_in: '08:05:00 AM',
+      check_out: '06:30:00 PM',
+      work_hours: 10.42,
+      status: 'Present',
+    }),
+    // Tue Nov 3: 08:10 AM (10 mins late > 5m grace) -> 10 * 52 = 520 KHR raw -> rounds UP to 600 KHR
+    makeAttendance({
+      date: '2026-11-03',
+      check_in: '08:10:00 AM',
+      check_out: '04:00:00 PM',
+      work_hours: 7.83,
+      status: 'Late',
+      late_minutes: 10,
+    }),
+    // Sun Nov 1: Scheduled Day Off -> must be ignored for late deductions
+    makeAttendance({
+      date: '2026-11-01',
+      log_id: 'DAY-OFF',
+      check_in: '09:00:00 AM',
+      status: 'Present',
+    }),
+    // Wed Nov 4: On Leave -> must be ignored
+    makeAttendance({
+      date: '2026-11-04',
+      check_in: '09:00:00 AM',
+      status: 'On Leave',
+    }),
+  ];
+
+  assert.equal(roundUpSalaryKHR(520), 600);
+
+  const lateSummary = calculateEmployeeLateDeductionSummary({
+    empId: 'EMP001',
+    baseSalary,
+    monthYear: '2026-11',
+    fromDate: '2026-11-01',
+    toDate: '2026-11-30',
+    attendance,
+    dayOffConfig,
+    shiftMode: 'shift1',
+    shiftConfig,
+  });
+
+  assert.equal(lateSummary.lateMinutesTotal, 10);
+  assert.equal(Math.round(lateSummary.rawLateDeduction), 520);
+  assert.equal(lateSummary.lateDeduction, 600);
+
+  const breakdown = calculatePayrollBreakdown(baseSalary, 2, '2026-11', lateSummary.lateDeduction);
+  assert.equal(breakdown.lateDeduction, 600);
+  // calculatedSalary = roundUp(24,960 * 2 = 49,920) = 50,000; allowance = 50,000; nssf = roundNearest100(748,800*0.02=14,976) = 15,000
+  // net = 50,000 + 50,000 - 15,000 - 600 = 84,400
+  assert.equal(breakdown.netSalary, 84_400);
+
+  const ledger = buildEmployeeDailySalaryLedger({
+    empId: 'EMP001',
+    baseSalary,
+    monthYear: '2026-11',
+    todayStr: '2026-12-01',
+    attendance,
+    leaves: [],
+    dayOffConfig,
+    shiftMode: 'shift1',
+    shiftConfig,
+  });
+  assert.equal(ledger.totalLateMinutes, 10);
+  assert.equal(ledger.estimatedLateDeduction, 600);
+  const nov3Entry = ledger.entries.find((e) => e.date === '2026-11-03');
+  assert.equal(nov3Entry?.lateMinutes, 10);
+  assert.equal(nov3Entry?.estimatedLateDeduction, 520);
+
+  // Per-day cap test: Half Day (weight=0.5 => max 12,480 KHR) with 300 mins late (15,600 raw) caps at 12,480 -> rounds to 12,500
+  const capped = calculateEmployeeLateDeductionSummary({
+    empId: 'EMP001',
+    baseSalary,
+    monthYear: '2026-11',
+    fromDate: '2026-11-01',
+    toDate: '2026-11-30',
+    attendance: [
+      makeAttendance({
+        date: '2026-11-05',
+        check_in: '01:00:00 PM',
+        check_out: '04:00:00 PM',
+        status: 'Half Day',
+        late_minutes: 300,
+      }),
+    ],
+    dayOffConfig,
+    shiftMode: 'shift1',
+    shiftConfig,
+  });
+  assert.equal(Math.round(capped.rawLateDeduction), 12_480);
+  assert.equal(capped.lateDeduction, 12_500);
+});
+
+test('updateStagedDraftField updates inline payroll fields and recalculates net_salary with no auto OT', () => {
+  const draft: PayrollItem = {
+    id: 'PR-DRAFT',
+    payroll_id: 'PAY-202611-EMP001',
+    emp_id: 'EMP001',
+    emp_name: 'Sokha',
+    department: 'Sales',
+    month_year: '2026-11',
+    from_date: '2026-11-01',
+    to_date: '2026-11-30',
+    days_worked: 30,
+    total_hours: 250,
+    base_salary: 1_200_000,
+    calculated_salary: 1_200_000,
+    allowances: 50_000,
+    ot_pay: 0,
+    late_minutes_total: 10,
+    late_deduction: 600,
+    nssf_deduction: 24_000,
+    tax_deduction: 0,
+    loan_deduction: 0,
+    other_deductions: 0,
+    net_salary: 1_225_400,
+    status: 'Draft',
+    payment_status: 'Pending',
+    review_status: 'Pending',
+  };
+
+  // Admin adjusts late_deduction to 1,000 KHR inline
+  const editedLate = updateStagedDraftField(draft, 'late_deduction', 1_000);
+  assert.equal(editedLate.late_deduction, 1_000);
+  assert.equal(editedLate.net_salary, 1_225_000);
+
+  // Admin changes base_salary to 900,000 KHR -> calculated_salary updates to 900,000 KHR for 30/30 days
+  const editedBase = updateStagedDraftField(editedLate, 'base_salary', 900_000);
+  assert.equal(editedBase.base_salary, 900_000);
+  assert.equal(editedBase.calculated_salary, 900_000);
+  assert.equal(editedBase.net_salary, 900_000 + 50_000 - 1_000 - 24_000);
 });
