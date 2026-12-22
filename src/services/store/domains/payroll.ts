@@ -30,7 +30,7 @@ export function getPayrollModifications(ctx: StoreContext): PayrollModification[
 export async function upsertPayrollItemInSupabase(
   ctx: StoreContext,
   item: PayrollItem
-): Promise<void> {
+): Promise<boolean> {
   const coreRow = {
     payroll_id: item.payroll_id,
     emp_id: item.emp_id,
@@ -75,10 +75,10 @@ export async function upsertPayrollItemInSupabase(
       p_action: 'upsert_payroll',
       p_payload: fullRow,
     });
-    if (rpcRes.ok) return;
+    if (rpcRes.ok) return true;
     if (!rpcRes.missingFn) {
       ctx.reportSupabaseWriteError('payroll', rpcRes.message);
-      return;
+      return false;
     }
   }
 
@@ -88,9 +88,12 @@ export async function upsertPayrollItemInSupabase(
     fullRow,
     coreRow
   );
+  if (res.error) return false;
   if (!res.error && Array.isArray(res.data) && res.data.length === 0) {
-    await ctx.insertRowResilient('payroll', fullRow, coreRow);
+    const ins = await ctx.insertRowResilient('payroll', fullRow, coreRow);
+    return !ins.error;
   }
+  return true;
 }
 
 export function generatePayroll(
@@ -636,6 +639,11 @@ export function finalizePayroll(ctx: StoreContext, id: string): PayrollArchive {
     throw new Error(`បញ្ជីប្រាក់ខែ ${item.payroll_id} ត្រូវបាន Finalized រួចហើយ`);
   }
 
+  const prevPayroll = [...ctx.state.payroll];
+  const prevPayrollHistory = [...ctx.state.payrollHistory];
+  const prevEmployeeLoans = [...ctx.state.employeeLoans];
+  const prevLoanRepayments = [...ctx.state.loanRepayments];
+
   const nowIso = new Date().toISOString();
   const recorderId = ctx.state.currentUser?.employee?.emp_id || 'ADMIN';
 
@@ -717,6 +725,19 @@ export function finalizePayroll(ctx: StoreContext, id: string): PayrollArchive {
     tax_deduction: archive.tax_deduction ?? 0,
   };
 
+  const rollbackFinalize = () => {
+    ctx.state.payroll = prevPayroll;
+    ctx.state.payrollHistory = prevPayrollHistory;
+    ctx.state.employeeLoans = prevEmployeeLoans;
+    ctx.state.loanRepayments = prevLoanRepayments;
+    saveToStorage('payroll', prevPayroll);
+    saveToStorage('payroll_history', prevPayrollHistory);
+    saveToStorage('employee_loans', prevEmployeeLoans);
+    saveToStorage('loan_repayments', prevLoanRepayments);
+    ctx.notify();
+    void ctx.syncFromSupabase();
+  };
+
   void (async () => {
     const actorEmp = ctx.state.currentUser?.employee;
     let archivedViaRpc = false;
@@ -731,15 +752,33 @@ export function finalizePayroll(ctx: StoreContext, id: string): PayrollArchive {
         archivedViaRpc = true;
       } else if (!rpcRes.missingFn) {
         ctx.reportSupabaseWriteError('payroll_history', rpcRes.message);
+        rollbackFinalize();
+        return;
       } else {
-        await ctx.insertRowResilient('payroll_history', fullArchiveRow, coreArchiveRow);
+        const insRes = await ctx.insertRowResilient(
+          'payroll_history',
+          fullArchiveRow,
+          coreArchiveRow
+        );
+        if (insRes.error) {
+          rollbackFinalize();
+          return;
+        }
         archivedViaRpc = true;
       }
     }
     if (!actorEmp && !archivedViaRpc) {
-      await ctx.insertRowResilient('payroll_history', fullArchiveRow, coreArchiveRow);
+      const insRes = await ctx.insertRowResilient('payroll_history', fullArchiveRow, coreArchiveRow);
+      if (insRes.error) {
+        rollbackFinalize();
+        return;
+      }
     }
-    await upsertPayrollItemInSupabase(ctx, finalizedItem);
+    const itemOk = await upsertPayrollItemInSupabase(ctx, finalizedItem);
+    if (!itemOk) {
+      rollbackFinalize();
+      return;
+    }
     await ctx.persistLoanSettlementToSupabase(loanSettlement);
   })();
 
@@ -762,6 +801,11 @@ export function finalizeMonthPayroll(
   if (drafts.length === 0) {
     throw new Error(`មិនមានបញ្ជីប្រាក់ខែ (Draft) ដែលត្រូវបិទសម្រាប់ខែ ${monthYear} ទេ`);
   }
+
+  const prevPayroll = [...ctx.state.payroll];
+  const prevPayrollHistory = [...ctx.state.payrollHistory];
+  const prevEmployeeLoans = [...ctx.state.employeeLoans];
+  const prevLoanRepayments = [...ctx.state.loanRepayments];
 
   const finalizedDateIso = new Date().toISOString();
   const recorderId = ctx.state.currentUser?.employee?.emp_id || 'ADMIN';
@@ -847,8 +891,22 @@ export function finalizeMonthPayroll(
   );
   ctx.notify();
 
+  const rollbackCloseMonth = () => {
+    ctx.state.payroll = prevPayroll;
+    ctx.state.payrollHistory = prevPayrollHistory;
+    ctx.state.employeeLoans = prevEmployeeLoans;
+    ctx.state.loanRepayments = prevLoanRepayments;
+    saveToStorage('payroll', prevPayroll);
+    saveToStorage('payroll_history', prevPayrollHistory);
+    saveToStorage('employee_loans', prevEmployeeLoans);
+    saveToStorage('loan_repayments', prevLoanRepayments);
+    ctx.notify();
+    void ctx.syncFromSupabase();
+  };
+
   void (async () => {
     const actorEmp = ctx.state.currentUser?.employee;
+    let failedArchiveWrite = false;
     for (const archive of newArchives) {
       const coreArchiveRow = {
         archive_id: archive.archive_id,
@@ -891,13 +949,36 @@ export function finalizeMonthPayroll(
         if (rpcRes.ok) continue;
         if (!rpcRes.missingFn) {
           ctx.reportSupabaseWriteError('payroll_history', rpcRes.message);
-          continue;
+          failedArchiveWrite = true;
+          break;
         }
       }
-      await ctx.insertRowResilient('payroll_history', fullArchiveRow, coreArchiveRow);
+      const insRes = await ctx.insertRowResilient(
+        'payroll_history',
+        fullArchiveRow,
+        coreArchiveRow
+      );
+      if (insRes.error) {
+        failedArchiveWrite = true;
+        break;
+      }
     }
+    if (failedArchiveWrite) {
+      rollbackCloseMonth();
+      return;
+    }
+
+    let failedPayrollWrite = false;
     for (const finalizedItem of updatedFinalizedItems) {
-      await upsertPayrollItemInSupabase(ctx, finalizedItem);
+      const ok = await upsertPayrollItemInSupabase(ctx, finalizedItem);
+      if (!ok) {
+        failedPayrollWrite = true;
+        break;
+      }
+    }
+    if (failedPayrollWrite) {
+      rollbackCloseMonth();
+      return;
     }
     await ctx.persistLoanSettlementToSupabase(loanSettlement);
   })();

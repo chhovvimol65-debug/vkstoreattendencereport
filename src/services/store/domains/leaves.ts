@@ -18,6 +18,7 @@ export function addLeaveRequest(
     request_date: getTodayDateString(),
     status: 'Pending',
   };
+  const prevLeaves = [...ctx.state.leaves];
   ctx.state.leaves = [newLeave, ...ctx.state.leaves];
   saveToStorage('leaves', ctx.state.leaves);
   ctx.addAudit('LEAVE_REQUEST', newLeave.leave_id, `ដាក់ពាក្យសុំច្បាប់ ${newLeave.leave_type}`);
@@ -47,11 +48,23 @@ export function addLeaveRequest(
       });
       if (rpcRes.ok) return;
       if (!rpcRes.missingFn) {
+        ctx.state.leaves = prevLeaves;
+        saveToStorage('leaves', prevLeaves);
         ctx.reportSupabaseWriteError('leave_requests', rpcRes.message);
+        ctx.notify();
         return;
       }
     }
-    await ctx.insertRowResilient('leave_requests', fullLeaveInsert, coreLeaveInsert);
+    const insertRes = await ctx.insertRowResilient(
+      'leave_requests',
+      fullLeaveInsert,
+      coreLeaveInsert
+    );
+    if (insertRes.error) {
+      ctx.state.leaves = prevLeaves;
+      saveToStorage('leaves', prevLeaves);
+      ctx.notify();
+    }
   })();
 
   return newLeave;
@@ -69,6 +82,7 @@ export function updateLeaveStatus(
   }
   const index = ctx.state.leaves.findIndex((l) => l.id === id);
   if (index === -1) return;
+  const prevLeaves = [...ctx.state.leaves];
   const targetLeave = ctx.state.leaves[index];
   ctx.state.leaves[index] = {
     ...targetLeave,
@@ -95,7 +109,10 @@ export function updateLeaveStatus(
       });
       if (rpcRes.ok) return;
       if (!rpcRes.missingFn) {
+        ctx.state.leaves = prevLeaves;
+        saveToStorage('leaves', prevLeaves);
         ctx.reportSupabaseWriteError('leave_requests', rpcRes.message);
+        ctx.notify();
         return;
       }
     }
@@ -106,7 +123,16 @@ export function updateLeaveStatus(
       payload
     );
     if (!byLeaveId.error && Array.isArray(byLeaveId.data) && byLeaveId.data.length === 0) {
-      await ctx.updateRowResilient('leave_requests', { id: targetLeave.id }, payload);
+      const byId = await ctx.updateRowResilient('leave_requests', { id: targetLeave.id }, payload);
+      if (byId.error) {
+        ctx.state.leaves = prevLeaves;
+        saveToStorage('leaves', prevLeaves);
+        ctx.notify();
+      }
+    } else if (byLeaveId.error) {
+      ctx.state.leaves = prevLeaves;
+      saveToStorage('leaves', prevLeaves);
+      ctx.notify();
     }
   })();
 }

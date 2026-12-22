@@ -228,13 +228,18 @@ export async function syncEmployeeDeviceBindingToSupabase(emp: Employee): Promis
       .update(payload)
       .eq('emp_id', emp.emp_id);
     if (error) {
+      const code = (error as { code?: string }).code;
+      const msg = error.message || '';
+      if (code === '42501' || /row-level security|permission denied/i.test(msg)) {
+        return;
+      }
       if (isMissingColumnError(error)) {
         console.warn(
           'Supabase `employees` missing device-binding columns. Run /supabase/MASTER_MIGRATION.sql in Supabase SQL Editor:',
-          error.message
+          msg
         );
       } else {
-        console.warn('Supabase device binding sync error:', error.message);
+        console.warn('Supabase device binding sync error:', msg);
       }
     }
   } catch (err) {

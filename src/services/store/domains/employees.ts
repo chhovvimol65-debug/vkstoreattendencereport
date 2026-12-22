@@ -70,13 +70,9 @@ export function addEmployee(
     created_at: new Date().toISOString(),
   };
   delete newEmp.login_pin;
+  const prevEmployees = [...ctx.state.employees];
   ctx.state.employees = [...ctx.state.employees, newEmp];
   saveToStorage('employees', ctx.state.employees);
-
-  if (normalizedCustom) {
-    ctx.persistEmployeeCustomPermissions(newEmp.emp_id, normalizedCustom);
-  }
-  ctx.persistEmployeeShiftAssignment(newEmp.emp_id, normalizedShift);
 
   const permDelta = summarizePermissionDelta(newEmp);
   const permAuditNote =
@@ -93,6 +89,13 @@ export function addEmployee(
     `បានបន្ថែមបុគ្គលិកឈ្មោះ ${newEmp.name}${shiftAuditNote}${permAuditNote}`
   );
   ctx.notify();
+
+  const persistPostCreateSettings = () => {
+    if (normalizedCustom) {
+      ctx.persistEmployeeCustomPermissions(newEmp.emp_id, normalizedCustom);
+    }
+    ctx.persistEmployeeShiftAssignment(newEmp.emp_id, normalizedShift);
+  };
 
   // Persist via Phase 2B-1 admin_upsert_employee RPC (fallback to direct insert if RPC not deployed yet)
   void (async () => {
@@ -119,17 +122,24 @@ export function addEmployee(
       });
       const rpcData = parseRpcActionResponse(data);
       if (!error && rpcData?.ok) {
+        persistPostCreateSettings();
         return;
       }
       if (error && !isMissingFunctionError(error)) {
         console.warn('Supabase addEmployee RPC warning:', error.message);
+        ctx.state.employees = prevEmployees;
+        saveToStorage('employees', prevEmployees);
         ctx.reportSupabaseWriteError('បន្ថែមបុគ្គលិក', error.message);
+        ctx.notify();
         void ctx.refreshEmployeesFromSupabase(false);
         return;
       }
       if (rpcData && !rpcData.ok) {
         console.warn('Supabase addEmployee rejected:', rpcData.message);
+        ctx.state.employees = prevEmployees;
+        saveToStorage('employees', prevEmployees);
         ctx.reportSupabaseWriteError('បន្ថែមបុគ្គលិក', rpcData.message);
+        ctx.notify();
         void ctx.refreshEmployeesFromSupabase(false);
         return;
       }
@@ -147,7 +157,7 @@ export function addEmployee(
       role: newEmp.role,
       status: newEmp.status.toLowerCase(),
     };
-    await ctx.insertRowResilient(
+    const insertRes = await ctx.insertRowResilient(
       'employees',
       {
         ...coreInsert,
@@ -158,6 +168,13 @@ export function addEmployee(
       },
       coreInsert
     );
+    if (!insertRes.error) {
+      persistPostCreateSettings();
+    } else {
+      ctx.state.employees = prevEmployees;
+      saveToStorage('employees', prevEmployees);
+      ctx.notify();
+    }
   })();
 
   return newEmp;
@@ -240,15 +257,10 @@ export function updateEmployee(
     shift_assignment: nextShiftAssignment,
   };
   delete updated.login_pin;
+  const prevEmployees = [...ctx.state.employees];
+  const prevSession = ctx.state.currentUser ? { ...ctx.state.currentUser } : null;
   ctx.state.employees[index] = updated;
   saveToStorage('employees', ctx.state.employees);
-
-  if (shouldUpdatePermissions || (updates.role !== undefined && updates.role !== prev.role)) {
-    ctx.persistEmployeeCustomPermissions(updated.emp_id, normalizedCustom);
-  }
-  if (updates.shift_assignment !== undefined) {
-    ctx.persistEmployeeShiftAssignment(updated.emp_id, nextShiftAssignment);
-  }
 
   if (ctx.state.currentUser?.employee?.id === updated.id) {
     ctx.persistSession({ ...ctx.state.currentUser, employee: updated });
@@ -267,6 +279,24 @@ export function updateEmployee(
     `បានកែប្រែព័ត៌មានបុគ្គលិក ${updated.name}${shiftAuditNote}${permAuditNote}`
   );
   ctx.notify();
+
+  const persistPostUpdateSettings = () => {
+    if (shouldUpdatePermissions || (updates.role !== undefined && updates.role !== prev.role)) {
+      ctx.persistEmployeeCustomPermissions(updated.emp_id, normalizedCustom);
+    }
+    if (updates.shift_assignment !== undefined) {
+      ctx.persistEmployeeShiftAssignment(updated.emp_id, nextShiftAssignment);
+    }
+  };
+
+  const rollbackUpdate = () => {
+    ctx.state.employees = prevEmployees;
+    saveToStorage('employees', prevEmployees);
+    if (prevSession && ctx.state.currentUser?.employee?.id === updated.id) {
+      ctx.persistSession(prevSession);
+    }
+    ctx.notify();
+  };
 
   // Persist via Phase 2B-1 admin_upsert_employee RPC (never clears existing PIN when omitted)
   void (async () => {
@@ -293,16 +323,19 @@ export function updateEmployee(
       });
       const rpcData = parseRpcActionResponse(data);
       if (!error && rpcData?.ok) {
+        persistPostUpdateSettings();
         return;
       }
       if (error && !isMissingFunctionError(error)) {
         console.warn('Supabase updateEmployee RPC warning:', error.message);
+        rollbackUpdate();
         ctx.reportSupabaseWriteError('កែប្រែបុគ្គលិក', error.message);
         void ctx.refreshEmployeesFromSupabase(false);
         return;
       }
       if (rpcData && !rpcData.ok) {
         console.warn('Supabase updateEmployee rejected:', rpcData.message);
+        rollbackUpdate();
         ctx.reportSupabaseWriteError('កែប្រែបុគ្គលិក', rpcData.message);
         void ctx.refreshEmployeesFromSupabase(false);
         return;
@@ -319,7 +352,7 @@ export function updateEmployee(
       role: updated.role,
       status: updated.status.toLowerCase(),
     };
-    await ctx.updateRowResilient(
+    const updateRes = await ctx.updateRowResilient(
       'employees',
       { emp_id: updated.emp_id },
       {
@@ -331,6 +364,11 @@ export function updateEmployee(
       },
       coreUpdate
     );
+    if (!updateRes.error) {
+      persistPostUpdateSettings();
+    } else {
+      rollbackUpdate();
+    }
   })();
 
   return updated;
@@ -357,14 +395,24 @@ export function deleteEmployee(ctx: StoreContext, id: string): void {
     throw new Error('មានតែ Admin ប៉ុណ្ណោះដែលមានសិទ្ធិលុបបុគ្គលិក។');
   }
   const emp = ctx.state.employees.find((e) => e.id === id);
+  const prevEmployees = [...ctx.state.employees];
   ctx.state.employees = ctx.state.employees.filter((e) => e.id !== id);
   saveToStorage('employees', ctx.state.employees);
   if (emp) {
-    ctx.persistEmployeeCustomPermissions(emp.emp_id, null);
-    ctx.persistEmployeeShiftAssignment(emp.emp_id, null);
     ctx.addAudit('DELETE_EMPLOYEE', emp.emp_id, `បានលុបបុគ្គលិក ${emp.name}`);
     void (async () => {
       const actorEmp = ctx.state.currentUser?.employee;
+      const cleanupEmployeeMetadata = () => {
+        ctx.persistEmployeeCustomPermissions(emp.emp_id, null);
+        ctx.persistEmployeeShiftAssignment(emp.emp_id, null);
+      };
+      const restoreEmployee = (reason?: string) => {
+        ctx.state.employees = prevEmployees;
+        saveToStorage('employees', prevEmployees);
+        ctx.reportSupabaseWriteError('លុបបុគ្គលិក', reason);
+        ctx.notify();
+      };
+
       if (actorEmp) {
         const { data, error } = await supabase.rpc('admin_delete_employee', {
           p_actor_emp_id: actorEmp.emp_id,
@@ -372,20 +420,28 @@ export function deleteEmployee(ctx: StoreContext, id: string): void {
           p_target_emp_id: emp.emp_id,
         });
         const rpcData = parseRpcActionResponse(data);
-        if (!error && rpcData?.ok) return;
+        if (!error && rpcData?.ok) {
+          cleanupEmployeeMetadata();
+          return;
+        }
         if (error && isMissingFunctionError(error)) {
           const delRes = await supabase.from('employees').delete().eq('emp_id', emp.emp_id);
           if (delRes.error) {
             console.warn('Supabase deleteEmployee error:', delRes.error.message);
-            ctx.reportSupabaseWriteError('លុបបុគ្គលិក', delRes.error.message);
+            restoreEmployee(delRes.error.message);
+          } else {
+            cleanupEmployeeMetadata();
           }
           return;
         }
         const msg = rpcData?.message || error?.message;
         console.warn('Supabase deleteEmployee RPC warning:', msg);
-        ctx.reportSupabaseWriteError('លុបបុគ្គលិក', msg);
+        restoreEmployee(msg);
         void ctx.refreshEmployeesFromSupabase(false);
+        return;
       }
+
+      cleanupEmployeeMetadata();
     })();
   }
   ctx.notify();
@@ -409,6 +465,7 @@ export function addDepartment(
     id: generateUid('DEP_REC'),
     created_at: new Date().toISOString(),
   };
+  const prevDepartments = [...ctx.state.departments];
   ctx.state.departments = [...ctx.state.departments, newDept];
   saveToStorage('departments', ctx.state.departments);
   ctx.addAudit('ADD_DEPARTMENT', newDept.dept_id, `បានបន្ថែមនាយកដ្ឋាន ${newDept.dept_name}`);
@@ -431,11 +488,19 @@ export function addDepartment(
       });
       if (rpcRes.ok) return;
       if (!rpcRes.missingFn) {
+        ctx.state.departments = prevDepartments;
+        saveToStorage('departments', prevDepartments);
         ctx.reportSupabaseWriteError('departments', rpcRes.message);
+        ctx.notify();
         return;
       }
     }
-    await ctx.insertRowResilient('departments', fullDeptInsert, coreDeptInsert);
+    const insertRes = await ctx.insertRowResilient('departments', fullDeptInsert, coreDeptInsert);
+    if (insertRes.error) {
+      ctx.state.departments = prevDepartments;
+      saveToStorage('departments', prevDepartments);
+      ctx.notify();
+    }
   })();
 
   return newDept;
@@ -447,6 +512,7 @@ export function deleteDepartment(ctx: StoreContext, id: string): void {
     throw new Error('មានតែ Admin ប៉ុណ្ណោះដែលមានសិទ្ធិលុបនាយកដ្ឋាន។');
   }
   const dept = ctx.state.departments.find((d) => d.id === id);
+  const prevDepartments = [...ctx.state.departments];
   ctx.state.departments = ctx.state.departments.filter((d) => d.id !== id);
   saveToStorage('departments', ctx.state.departments);
   if (dept) {
@@ -462,14 +528,20 @@ export function deleteDepartment(ctx: StoreContext, id: string): void {
         });
         if (rpcRes.ok) return;
         if (!rpcRes.missingFn) {
+          ctx.state.departments = prevDepartments;
+          saveToStorage('departments', prevDepartments);
           ctx.reportSupabaseWriteError('departments', rpcRes.message);
+          ctx.notify();
           return;
         }
       }
       const { error } = await supabase.from('departments').delete().eq('dept_id', dept.dept_id);
       if (error) {
         console.warn('Supabase deleteDepartment error:', error.message);
+        ctx.state.departments = prevDepartments;
+        saveToStorage('departments', prevDepartments);
         ctx.reportSupabaseWriteError('departments', error.message);
+        ctx.notify();
       }
     })();
   }

@@ -1,7 +1,7 @@
 -- ============================================================================
 -- VK SMART ATTENDANCE & HR MANAGEMENT SYSTEM
 -- CONSOLIDATED MASTER MIGRATION (NON-DESTRUCTIVE & IDEMPOTENT)
--- Project Ref: shlwtwruzondickivsoz
+-- Project-agnostic master migration (configure target project via Supabase SQL Editor)
 --
 -- REPLACES ALL PREVIOUS INCREMENTAL SCRIPTS (archived in /supabase/archive/):
 -- - schema_auth_device_binding.sql
@@ -1916,11 +1916,25 @@ BEGIN
     RETURN jsonb_build_object('ok', false, 'message', 'មានតែ Admin ប៉ុណ្ណោះដែលមានសិទ្ធិលុបបុគ្គលិក។');
   END IF;
 
+  IF NOT EXISTS (SELECT 1 FROM public.employees WHERE emp_id = p_target_emp_id) THEN
+    RETURN jsonb_build_object('ok', false, 'code', 'NOT_FOUND', 'message', 'រកមិនឃើញបុគ្គលិកនេះនៅក្នុងប្រព័ន្ធទេ។');
+  END IF;
+
+  BEGIN
+    DELETE FROM public.employees WHERE emp_id = p_target_emp_id;
+  EXCEPTION
+    WHEN foreign_key_violation THEN
+      RETURN jsonb_build_object(
+        'ok', false,
+        'code', 'FK_CONSTRAINT',
+        'message', 'មិនអាចលុបបុគ្គលិកនេះជាអចិន្ត្រៃយ៍បានទេ ព្រោះមានប្រវត្តិវត្តមាន ច្បាប់ ប្រាក់ខែ ឬកម្ចីជាប់ពាក់ព័ន្ធ — សូមប្ដូរស្ថានភាពទៅជា Inactive ជំនួសវិញ។'
+      );
+  END;
+
   UPDATE public.app_sessions
   SET revoked_at = now()
   WHERE emp_id = p_target_emp_id AND revoked_at IS NULL;
 
-  DELETE FROM public.employees WHERE emp_id = p_target_emp_id;
   RETURN jsonb_build_object('ok', true);
 END;
 $$;
@@ -2720,6 +2734,13 @@ DECLARE
   v_delta_min integer;
   v_rem_min integer;
   v_diff_sec integer;
+  v_effective_date text;
+  v_dayoff_weekly_raw text;
+  v_dayoff_overrides_raw text;
+  v_dayoff_weekly jsonb := '{}'::jsonb;
+  v_dayoff_overrides jsonb := '[]'::jsonb;
+  v_dayoff_override_mode text := NULL;
+  v_dayoff_item jsonb;
 BEGIN
   IF NOT public.is_verified_bound_actor(p_actor_emp_id, p_actor_device_id, ARRAY['admin', 'manager', 'finance', 'staff']) THEN
     RETURN jsonb_build_object('ok', false, 'message', 'សម័យប្រើប្រាស់មិនត្រឹមត្រូវ ឬឧបករណ៍មិនត្រូវគ្នា។');
@@ -2858,9 +2879,75 @@ BEGIN
       v_shift_id := 'shift1';
     END IF;
 
+    v_effective_date := CASE
+      WHEN v_strict_server THEN v_server_date_str
+      ELSE coalesce(nullif(left(v_date_str, 10), ''), v_server_date_str)
+    END;
+
+    IF EXISTS (
+      SELECT 1 FROM public.attendance
+      WHERE emp_id = v_target_emp
+        AND date::text = v_effective_date
+        AND check_out IS NULL
+        AND log_id <> 'DAY-OFF'
+        AND status <> 'On Leave'
+    ) THEN
+      RETURN jsonb_build_object('ok', false, 'message', 'អ្នកមិនទាន់បាន Check-Out សម្រាប់វេនមុននៅឡើយទេ។ សូម Check-Out ជាមុនសិន។');
+    END IF;
+
     IF v_strict_server THEN
       v_date_str := v_server_date_str;
       v_check_in_str := v_server_time_str;
+
+      IF EXISTS (
+        SELECT 1 FROM public.leave_requests
+        WHERE emp_id = v_target_emp
+          AND lower(coalesce(status, '')) = 'approved'
+          AND v_server_date_str >= left(start_date::text, 10)
+          AND v_server_date_str <= left(end_date::text, 10)
+      ) THEN
+        RETURN jsonb_build_object('ok', false, 'message', 'ថ្ងៃនេះអ្នកមានច្បាប់សម្រាកដែលបានអនុម័តរួចហើយ (Approved Leave) — មិនអាច Check-In បានទេ។');
+      END IF;
+
+      SELECT config_value INTO v_dayoff_weekly_raw FROM public.settings WHERE config_name = 'Day_Off_Weekly_Defaults_Json' LIMIT 1;
+      SELECT config_value INTO v_dayoff_overrides_raw FROM public.settings WHERE config_name = 'Day_Off_Overrides_Json' LIMIT 1;
+      BEGIN
+        IF coalesce(btrim(v_dayoff_weekly_raw), '') <> '' THEN
+          v_dayoff_weekly := v_dayoff_weekly_raw::jsonb;
+        END IF;
+      EXCEPTION WHEN others THEN
+        v_dayoff_weekly := '{}'::jsonb;
+      END;
+      BEGIN
+        IF coalesce(btrim(v_dayoff_overrides_raw), '') <> '' THEN
+          v_dayoff_overrides := v_dayoff_overrides_raw::jsonb;
+        END IF;
+      EXCEPTION WHEN others THEN
+        v_dayoff_overrides := '[]'::jsonb;
+      END;
+
+      IF jsonb_typeof(v_dayoff_overrides) = 'array' THEN
+        FOR v_dayoff_item IN SELECT value FROM jsonb_array_elements(v_dayoff_overrides) LOOP
+          IF btrim(coalesce(v_dayoff_item->>'emp_id', '')) = v_target_emp
+             AND left(coalesce(v_dayoff_item->>'date', ''), 10) = v_server_date_str THEN
+            v_dayoff_override_mode := lower(btrim(coalesce(v_dayoff_item->>'mode', '')));
+            EXIT;
+          END IF;
+        END LOOP;
+      END IF;
+
+      IF v_dayoff_override_mode = 'off' THEN
+        RETURN jsonb_build_object('ok', false, 'message', 'ថ្ងៃនេះត្រូវបានកំណត់ជាថ្ងៃឈប់សម្រាក (Day Off) របស់អ្នក — មិនអាច Check-In បានទេ។');
+      ELSIF v_dayoff_override_mode IS NULL AND (v_dayoff_weekly ? v_target_emp) THEN
+        BEGIN
+          IF nullif(btrim(v_dayoff_weekly->>v_target_emp), '') IS NOT NULL
+             AND (v_dayoff_weekly->>v_target_emp)::integer = extract(dow FROM v_pp_ts)::integer THEN
+            RETURN jsonb_build_object('ok', false, 'message', 'ថ្ងៃនេះជាថ្ងៃឈប់សម្រាកប្រចាំសប្តាហ៍ (Weekly Day Off) របស់អ្នក — មិនអាច Check-In បានទេ។');
+          END IF;
+        EXCEPTION WHEN others THEN
+          NULL;
+        END;
+      END IF;
 
       IF v_emp_weekly IS NOT NULL AND coalesce((v_emp_weekly->>'enabled')::boolean, false) THEN
         IF v_emp_weekly ? 'graceMinutes' AND nullif(v_emp_weekly->>'graceMinutes', '') IS NOT NULL THEN
@@ -2894,6 +2981,17 @@ BEGIN
           v_scheduled_start := coalesce(v_scheduled_start, nullif(btrim(v_shift_cfg->'shift1'->>'startTime'), ''), '08:00');
           v_scheduled_end := coalesce(v_scheduled_end, nullif(btrim(v_shift_cfg->'shift1'->>'endTime'), ''), '12:00');
         END IF;
+      END IF;
+
+      IF NOT v_is_flexible AND EXISTS (
+        SELECT 1 FROM public.attendance
+        WHERE emp_id = v_target_emp
+          AND date::text = v_server_date_str
+          AND lower(coalesce(shift_id, 'shift1')) = v_shift_id
+          AND log_id <> 'DAY-OFF'
+          AND status <> 'On Leave'
+      ) THEN
+        RETURN jsonb_build_object('ok', false, 'message', 'អ្នកបានកត់ត្រាវត្តមានសម្រាប់វេននេះរួចហើយនៅថ្ងៃនេះ។');
       END IF;
 
       SELECT count(*) INTO v_same_day_count
@@ -3819,7 +3917,7 @@ BEGIN
       coalesce(p_payload->>'recorded_by', p_actor_emp_id),
       coalesce((p_payload->>'recorded_at')::timestamptz, now())
     )
-    ON CONFLICT (repayment_id) DO NOTHING;
+    ON CONFLICT DO NOTHING;
     RETURN jsonb_build_object('ok', true);
   END IF;
 
