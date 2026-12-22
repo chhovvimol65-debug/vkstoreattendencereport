@@ -1,0 +1,16 @@
+node_modules/
+dist/
+build/
+coverage/
+.git/
+.github/
+.aistudio/
+.env
+.env.*
+!.env.example
+tests/
+docs/
+README.md
+*.md
+*.log
+.DS_Store

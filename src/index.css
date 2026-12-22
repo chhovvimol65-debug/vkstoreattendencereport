@@ -1,0 +1,230 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-header: "Khmer OS Muol Light", "Khmer OS Muol", "Moul", "Noto Serif Khmer", serif;
+  --font-muol: "Khmer OS Muol Light", "Khmer OS Muol", "Moul", "Noto Serif Khmer", serif;
+  --font-sans: "Kantumruy Pro", "Noto Sans Khmer", "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-siemreap: "Kantumruy Pro", "Noto Sans Khmer", "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", monospace;
+
+  /* Calibrated readable type scale (16px-17px base across Mobile & Desktop) */
+  --text-xs: 0.8125rem;
+  --text-xs--line-height: 1.55;
+  --text-sm: 0.9375rem;
+  --text-sm--line-height: 1.62;
+  --text-base: 1.03125rem;
+  --text-base--line-height: 1.68;
+  --text-lg: 1.15625rem;
+  --text-lg--line-height: 1.55;
+  --text-xl: 1.3125rem;
+  --text-xl--line-height: 1.48;
+
+  /* Default body weight elevated to Medium (500) for crisp Khmer strokes */
+  --font-weight-normal: 500;
+}
+
+@layer base {
+  html {
+    font-size: 16px;
+    color: #0f172a;
+  }
+
+  @media (min-width: 640px) {
+    html {
+      font-size: 16.5px;
+    }
+  }
+
+  html[data-text-scale='large'] {
+    font-size: 18px;
+  }
+
+  @media (min-width: 640px) {
+    html[data-text-scale='large'] {
+      font-size: 18.5px;
+    }
+  }
+
+  body {
+    font-family: var(--font-sans);
+    font-size: 1rem; /* 16px on mobile, 16.5px on tablet/desktop */
+    font-weight: 500;
+    color: #0f172a;
+    background-color: #f8fafc;
+    -webkit-font-smoothing: antialiased;
+    line-height: 1.68;
+  }
+
+  /* Headers in Khmer OS Muol Light / Moul */
+  h1, h2, h3, h4, h5, h6, .font-header, .font-muol, .font-moul {
+    font-family: var(--font-muol);
+    font-weight: 400;
+    line-height: 1.52;
+    letter-spacing: 0.01em;
+    text-wrap: balance;
+  }
+
+  .font-siemreap {
+    font-family: var(--font-siemreap);
+  }
+
+  input, select, textarea, button {
+    font-family: inherit;
+    font-weight: 500;
+  }
+}
+
+/* QR Scanner Emerald Laser & Toast Animations (compositor-only transform/opacity) */
+@keyframes qr-laser-sweep {
+  0%,
+  100% {
+    transform: translateY(-44%);
+    opacity: 0.75;
+  }
+  50% {
+    transform: translateY(44%);
+    opacity: 1;
+  }
+}
+
+@keyframes toast-enter {
+  from {
+    transform: translateY(-14px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+.animate-qr-laser {
+  animation: qr-laser-sweep 2.1s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+
+.animate-toast-enter {
+  animation: toast-enter 180ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-qr-laser {
+    animation: none;
+    transform: translateY(0);
+    opacity: 0.9;
+  }
+  .animate-toast-enter {
+    animation: none;
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+/* Print styles for payslip, payroll & employee schedule reports */
+.pdf-print-sheet,
+.payslip-print-portal {
+  display: none;
+}
+
+@media print {
+  @page {
+    size: A4 landscape;
+    margin: 8mm;
+  }
+  body {
+    background: #ffffff !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .print-only {
+    display: block !important;
+  }
+  body.pdf-modal-printing #root,
+  body.payslip-modal-printing #root {
+    display: none !important;
+  }
+  body.pdf-modal-printing .pdf-print-sheet--modal,
+  body.payslip-modal-printing .payslip-print-portal {
+    display: block !important;
+  }
+
+  /* Uniform A4 document layout & enlarged readable table typography */
+  .pdf-print-sheet {
+    font-family: var(--font-siemreap);
+    font-size: 12px;
+    line-height: 1.48;
+    color: #0f172a;
+    background: #ffffff;
+    width: 100%;
+  }
+  .pdf-print-sheet h1 {
+    font-size: 17px;
+    line-height: 1.45;
+  }
+  .pdf-print-sheet table {
+    width: 100%;
+    table-layout: auto;
+    border-collapse: collapse;
+    font-size: 12px;
+  }
+  .pdf-print-sheet thead {
+    display: table-header-group;
+  }
+  .pdf-print-sheet tfoot {
+    display: table-footer-group;
+  }
+  .pdf-print-sheet tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  .pdf-print-sheet th {
+    font-size: 12.5px;
+    font-weight: 700;
+    line-height: 1.35;
+    padding: 7px 9px;
+    white-space: nowrap;
+    background-color: #0f172a;
+    color: #ffffff;
+    border: 1px solid #334155;
+    vertical-align: middle;
+  }
+  .pdf-print-sheet td {
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 1.4;
+    padding: 6.5px 9px;
+    white-space: nowrap;
+    border: 1px solid #cbd5e1;
+    font-variant-numeric: tabular-nums;
+    vertical-align: middle;
+  }
+  .pdf-print-sheet tbody tr:nth-child(even) {
+    background-color: #f8fafc;
+  }
+  .pdf-print-sheet tfoot td {
+    font-size: 12.5px;
+    font-weight: 700;
+    padding: 7.5px 9px;
+    white-space: nowrap;
+    background-color: #ecfdf5;
+    color: #065f46;
+    border: 1px solid #6ee7b7;
+    border-top: 2px solid #0f172a;
+    font-variant-numeric: tabular-nums;
+  }
+  .pdf-print-sheet th.pdf-col-wrap,
+  .pdf-print-sheet td.pdf-col-wrap {
+    white-space: normal;
+  }
+  .pdf-print-page {
+    page-break-after: always;
+    break-after: page;
+  }
+  .pdf-print-page:last-child {
+    page-break-after: auto;
+    break-after: auto;
+  }
+}

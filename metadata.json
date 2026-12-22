@@ -1,0 +1,10 @@
+{
+  "name": "ប្រព័ន្ធគ្រប់គ្រងវត្តមានបុគ្គលិក (Smart Attendance & HR)",
+  "description": "ប្រព័ន្ធគ្រប់គ្រងវត្តមានបុគ្គលិកតាម GPS តាមដានម៉ោងចូល-ចេញ គ្រប់គ្រងច្បាប់ បុគ្គលិក នាយកដ្ឋាន គណនាប្រាក់ខែ និងជូនដំណឹងតាម Telegram",
+  "requestFramePermissions": [
+    "geolocation"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

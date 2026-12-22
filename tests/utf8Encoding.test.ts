@@ -1,0 +1,111 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const TEXT_EXTENSIONS = new Set([
+  '.ts',
+  '.tsx',
+  '.js',
+  '.jsx',
+  '.mjs',
+  '.cjs',
+  '.css',
+  '.html',
+  '.sql',
+  '.json',
+  '.md',
+]);
+
+function collectTargetFiles(rootDir: string): string[] {
+  const results: string[] = [];
+  const targets = ['src', 'api', 'supabase', 'tests', 'server.ts', 'index.html', 'package.json'];
+
+  const walk = (absPath: string) => {
+    if (!fs.existsSync(absPath)) return;
+    const stat = fs.statSync(absPath);
+    if (stat.isDirectory()) {
+      const base = path.basename(absPath);
+      if (base === 'node_modules' || base === 'dist' || base === '.git') return;
+      for (const entry of fs.readdirSync(absPath)) {
+        walk(path.join(absPath, entry));
+      }
+      return;
+    }
+    if (TEXT_EXTENSIONS.has(path.extname(absPath).toLowerCase())) {
+      results.push(absPath);
+    }
+  };
+
+  for (const target of targets) {
+    walk(path.resolve(rootDir, target));
+  }
+  return results;
+}
+
+function hasLoneSurrogateCodeUnit(str: string): boolean {
+  for (let i = 0; i < str.length; i += 1) {
+    const code = str.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = i + 1 < str.length ? str.charCodeAt(i + 1) : 0;
+      if (next < 0xdc00 || next > 0xdfff) {
+        return true;
+      }
+      i += 1;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function hasCesu8SurrogateBytes(buf: Uint8Array): boolean {
+  for (let i = 0; i + 2 < buf.length; i += 1) {
+    if (buf[i] === 0xed && buf[i + 1] >= 0xa0 && buf[i + 1] <= 0xbf) {
+      return true;
+    }
+  }
+  return false;
+}
+
+test('all source, API, SQL, and test files are valid strict UTF-8 without lone surrogates or CESU-8 bytes', () => {
+  const rootDir = process.cwd();
+  const files = collectTargetFiles(rootDir);
+  assert.ok(files.length > 0, 'Expected source files to scan');
+
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  const issues: string[] = [];
+
+  for (const filePath of files) {
+    const relPath = path.relative(rootDir, filePath);
+    const rawBytes = fs.readFileSync(filePath);
+
+    if (hasCesu8SurrogateBytes(rawBytes)) {
+      issues.push(`${relPath}: contains CESU-8 surrogate byte sequence (0xED 0xA0..0xBF)`);
+      continue;
+    }
+
+    let decoded = '';
+    try {
+      decoded = decoder.decode(rawBytes);
+    } catch {
+      issues.push(`${relPath}: failed strict UTF-8 decoding`);
+      continue;
+    }
+
+    if (hasLoneSurrogateCodeUnit(decoded)) {
+      issues.push(`${relPath}: contains unpaired UTF-16 surrogate code unit`);
+    }
+  }
+
+  assert.deepEqual(issues, []);
+});
+
+test('src/services/accountingReport.ts encodes the money bag emoji as valid 4-byte UTF-8', () => {
+  const filePath = path.resolve(process.cwd(), 'src/services/accountingReport.ts');
+  const rawBytes = fs.readFileSync(filePath);
+  const emojiBytes = Buffer.from('💰', 'utf8');
+  assert.equal(emojiBytes.toString('hex'), 'f09f92b0');
+  assert.ok(rawBytes.includes(emojiBytes), 'Expected valid 4-byte UTF-8 💰 in accountingReport.ts');
+  assert.equal(hasCesu8SurrogateBytes(rawBytes), false);
+});
