@@ -339,6 +339,11 @@ export async function checkIn(
   if (!emp) {
     throw new Error('រកមិនឃើញគណនីបុគ្គលិកទេ');
   }
+  if ((emp.role || '').toLowerCase() === 'admin') {
+    throw new Error(
+      'គណនី Admin ប្រើសម្រាប់គ្រប់គ្រងប្រព័ន្ធប៉ុណ្ណោះ — មិនតម្រូវឱ្យស្កេនវត្តមាន (Check-In / Check-Out) ទេ។'
+    );
+  }
 
   const todayStr = getTodayDateString();
   const todayRecords = getTodayAttendanceRecordsFor(ctx, params.empId);
@@ -673,6 +678,13 @@ export async function checkOut(
     simulationMode?: boolean;
   }
 ): Promise<AttendanceRecord> {
+  const empForCheck = ctx.state.employees.find((e) => e.emp_id === params.empId);
+  if (empForCheck && (empForCheck.role || '').toLowerCase() === 'admin') {
+    throw new Error(
+      'គណនី Admin ប្រើសម្រាប់គ្រប់គ្រងប្រព័ន្ធប៉ុណ្ណោះ — មិនតម្រូវឱ្យស្កេនវត្តមាន (Check-In / Check-Out) ទេ។'
+    );
+  }
+
   const todayStr = getTodayDateString();
   const recordIndex = ctx.state.attendance.findIndex((a) => {
     if (a.emp_id !== params.empId || a.date !== todayStr) return false;

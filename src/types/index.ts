@@ -80,6 +80,15 @@ export interface Employee {
   created_at?: string;
 }
 
+export interface ActiveSessionInfo {
+  id: string;
+  device_label: string;
+  created_at: string;
+  last_used_at: string;
+  expires_at: string;
+  is_current: boolean;
+}
+
 export interface AttendanceRecord {
   id: string;
   log_id: string;

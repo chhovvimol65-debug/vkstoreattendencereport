@@ -93,6 +93,7 @@ const EXPECTED_STORE_PROTOTYPE_METHODS = [
   'hydrateEmployeesFromSettings',
   'init',
   'insertRowResilient',
+  'listOwnActiveSessions',
   'loginWithPhonePin',
   'logout',
   'mapSupabaseAttendanceRow',
@@ -113,6 +114,8 @@ const EXPECTED_STORE_PROTOTYPE_METHODS = [
   'resetEmployeeDevice',
   'reviewDayOffSwapRequest',
   'reviewPaySlip',
+  'revokeOtherOwnSessions',
+  'revokeOwnSessionById',
   'sanitizeEmployeeCustomPermissions',
   'saveEmployeeWeeklySchedule',
   'saveGeneratedPayrollDrafts',
@@ -178,3 +181,74 @@ test('store prototype surface and named exports remain unchanged', async () => {
   unsubscribe();
   assert.equal(notified, 0);
 });
+
+test('multi-device Admin policy allows Admin on any device and blocks non-Admin mismatch', async () => {
+  ensureNodeBrowserStubs();
+  const { store } = await import('../src/services/store');
+
+  const adminEmp = {
+    id: 'a-1',
+    emp_id: 'EMP-1001',
+    name: 'System Admin',
+    gender: 'Male' as const,
+    department: 'រដ្ឋបាល & ធនធានមនុស្ស',
+    position: 'Admin',
+    role: 'Admin' as const,
+    base_salary: 0,
+    salary_type: 'KHR' as const,
+    status: 'Active' as const,
+    phone: '+85512000001',
+    username: 'admin',
+    bound_device_id: 'DEV-OTHER-PHONE-999',
+  };
+
+  assert.doesNotThrow(() => store.validateDeviceForEmployee(adminEmp));
+
+  const staffEmp = {
+    ...adminEmp,
+    id: 's-1',
+    emp_id: 'EMP-2002',
+    name: 'Regular Staff',
+    role: 'Staff' as const,
+  };
+
+  assert.throws(
+    () => store.validateDeviceForEmployee(staffEmp),
+    /ចងភ្ជាប់ជាមួយឧបករណ៍ផ្សេង/
+  );
+});
+
+test('MASTER_MIGRATION.sql enforces Admin multi-device session RPCs and Admin no-scan guard', async () => {
+  const { readFileSync } = await import('node:fs');
+  const sql = readFileSync('supabase/MASTER_MIGRATION.sql', 'utf8');
+
+  assert.match(sql, /ADD COLUMN IF NOT EXISTS device_label text;/);
+  assert.match(sql, /CREATE OR REPLACE FUNCTION public\.app_list_own_sessions\(/);
+  assert.match(sql, /CREATE OR REPLACE FUNCTION public\.app_revoke_own_session_by_id\(/);
+  assert.match(sql, /CREATE OR REPLACE FUNCTION public\.app_revoke_other_own_sessions\(/);
+  assert.match(
+    sql,
+    /public\.issue_app_session\(v_emp\.emp_id, v_clean_device_id, p_device_label\)/
+  );
+  assert.match(
+    sql,
+    /REVOKE ALL ON FUNCTION public\.issue_app_session\(text, text, text\) FROM PUBLIC, anon, authenticated;/
+  );
+  assert.match(
+    sql,
+    /GRANT EXECUTE ON FUNCTION public\.app_list_own_sessions\(text, text\) TO anon, authenticated;/
+  );
+  assert.match(
+    sql,
+    /GRANT EXECUTE ON FUNCTION public\.app_revoke_own_session_by_id\(text, text, uuid\) TO anon, authenticated;/
+  );
+  assert.match(
+    sql,
+    /GRANT EXECUTE ON FUNCTION public\.app_revoke_other_own_sessions\(text, text\) TO anon, authenticated;/
+  );
+  assert.match(
+    sql,
+    /lower\(coalesce\(role, 'staff'\)\) = 'admin'[\s\S]{0,200}មិនតម្រូវឱ្យស្កេនវត្តមាន/
+  );
+});
+

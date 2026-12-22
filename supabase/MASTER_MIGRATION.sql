@@ -563,11 +563,15 @@ CREATE TABLE IF NOT EXISTS public.app_sessions (
   token_hash text NOT NULL UNIQUE,
   emp_id text NOT NULL,
   device_id text NOT NULL,
+  device_label text,
   expires_at timestamptz NOT NULL DEFAULT (now() + interval '90 days'),
   revoked_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now(),
   last_used_at timestamptz NOT NULL DEFAULT now()
 );
+
+ALTER TABLE public.app_sessions
+  ADD COLUMN IF NOT EXISTS device_label text;
 
 ALTER TABLE public.app_sessions
   ALTER COLUMN expires_at SET DEFAULT (now() + interval '90 days');
@@ -610,9 +614,12 @@ SELECT 'Bootstrap_Admin_Completed', 'true', now()
 WHERE EXISTS (SELECT 1 FROM public.employees)
 ON CONFLICT (config_name) DO UPDATE SET config_value = 'true', updated_at = now();
 
+DROP FUNCTION IF EXISTS public.issue_app_session(text, text);
+
 CREATE OR REPLACE FUNCTION public.issue_app_session(
   p_emp_id text,
-  p_device_id text
+  p_device_id text,
+  p_device_label text DEFAULT NULL
 )
 RETURNS text
 LANGUAGE plpgsql
@@ -622,6 +629,7 @@ AS $$
 DECLARE
   v_raw_token text;
   v_token_hash text;
+  v_clean_label text := nullif(btrim(coalesce(p_device_label, '')), '');
 BEGIN
   v_raw_token := encode(extensions.gen_random_bytes(32), 'hex');
   v_token_hash := encode(extensions.digest(v_raw_token, 'sha256'), 'hex');
@@ -631,9 +639,9 @@ BEGIN
     AND (expires_at <= now() OR (revoked_at IS NOT NULL AND revoked_at < now() - interval '1 day'));
 
   INSERT INTO public.app_sessions (
-    token_hash, emp_id, device_id, expires_at
+    token_hash, emp_id, device_id, device_label, expires_at
   ) VALUES (
-    v_token_hash, p_emp_id, p_device_id, now() + interval '90 days'
+    v_token_hash, p_emp_id, p_device_id, left(v_clean_label, 160), now() + interval '90 days'
   );
 
   RETURN v_raw_token;
@@ -690,6 +698,229 @@ BEGIN
     AND revoked_at IS NULL;
 
   RETURN jsonb_build_object('ok', true);
+END;
+$$;
+
+-- List active sessions belonging strictly to the authenticated actor (no raw tokens or hashes returned)
+CREATE OR REPLACE FUNCTION public.app_list_own_sessions(
+  p_actor_emp_id text,
+  p_actor_token text
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+  v_token text := btrim(coalesce(p_actor_token, ''));
+  v_emp_id text := btrim(coalesce(p_actor_emp_id, ''));
+  v_token_hash text;
+  v_emp public.employees%ROWTYPE;
+  v_sessions jsonb := '[]'::jsonb;
+BEGIN
+  IF v_emp_id = '' OR v_token = '' THEN
+    RETURN jsonb_build_object('ok', false, 'status', 401, 'message', 'ត្រូវការការផ្ទៀងផ្ទាត់គណនី និងសម័យប្រើប្រាស់ (Unauthorized)។');
+  END IF;
+
+  v_token_hash := encode(extensions.digest(v_token, 'sha256'), 'hex');
+
+  SELECT e.* INTO v_emp
+  FROM public.app_sessions s
+  JOIN public.employees e ON e.emp_id = s.emp_id
+  WHERE s.emp_id = v_emp_id
+    AND s.token_hash = v_token_hash
+    AND s.revoked_at IS NULL
+    AND s.expires_at > now()
+    AND lower(coalesce(e.status, '')) = 'active'
+    AND (
+      lower(coalesce(e.role, 'staff')) = 'admin'
+      OR (coalesce(e.bound_device_id, '') <> '' AND s.device_id = e.bound_device_id)
+    )
+  LIMIT 1;
+
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('ok', false, 'status', 401, 'message', 'សម័យប្រើប្រាស់មិនត្រឹមត្រូវ ឬឧបករណ៍មិនត្រូវគ្នា។');
+  END IF;
+
+  PERFORM public._touch_app_session(v_emp.emp_id, v_token_hash);
+
+  SELECT coalesce(
+    jsonb_agg(
+      jsonb_build_object(
+        'id', sub.id,
+        'device_label', sub.device_label,
+        'created_at', sub.created_at,
+        'last_used_at', sub.last_used_at,
+        'expires_at', sub.expires_at,
+        'is_current', sub.is_current
+      )
+      ORDER BY sub.is_current DESC, sub.last_used_at DESC
+    ),
+    '[]'::jsonb
+  ) INTO v_sessions
+  FROM (
+    SELECT
+      s.id,
+      coalesce(nullif(btrim(s.device_label), ''), 'ឧបករណ៍មិនស្គាល់') AS device_label,
+      s.created_at,
+      s.last_used_at,
+      s.expires_at,
+      (s.token_hash = v_token_hash) AS is_current
+    FROM public.app_sessions s
+    WHERE s.emp_id = v_emp.emp_id
+      AND s.revoked_at IS NULL
+      AND s.expires_at > now()
+    ORDER BY (s.token_hash = v_token_hash) DESC, s.last_used_at DESC
+  ) sub;
+
+  RETURN jsonb_build_object('ok', true, 'sessions', v_sessions);
+END;
+$$;
+
+-- Revoke a single active session owned by the authenticated actor (prevents revoking other users' sessions)
+CREATE OR REPLACE FUNCTION public.app_revoke_own_session_by_id(
+  p_actor_emp_id text,
+  p_actor_token text,
+  p_session_id uuid
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+  v_token text := btrim(coalesce(p_actor_token, ''));
+  v_emp_id text := btrim(coalesce(p_actor_emp_id, ''));
+  v_token_hash text;
+  v_emp public.employees%ROWTYPE;
+  v_target public.app_sessions%ROWTYPE;
+BEGIN
+  IF v_emp_id = '' OR v_token = '' THEN
+    RETURN jsonb_build_object('ok', false, 'status', 401, 'message', 'ត្រូវការការផ្ទៀងផ្ទាត់គណនី និងសម័យប្រើប្រាស់ (Unauthorized)។');
+  END IF;
+
+  IF p_session_id IS NULL THEN
+    RETURN jsonb_build_object('ok', false, 'message', 'មិនបានបញ្ជាក់លេខសម្គាល់សម័យប្រើប្រាស់ទេ។');
+  END IF;
+
+  v_token_hash := encode(extensions.digest(v_token, 'sha256'), 'hex');
+
+  SELECT e.* INTO v_emp
+  FROM public.app_sessions s
+  JOIN public.employees e ON e.emp_id = s.emp_id
+  WHERE s.emp_id = v_emp_id
+    AND s.token_hash = v_token_hash
+    AND s.revoked_at IS NULL
+    AND s.expires_at > now()
+    AND lower(coalesce(e.status, '')) = 'active'
+    AND (
+      lower(coalesce(e.role, 'staff')) = 'admin'
+      OR (coalesce(e.bound_device_id, '') <> '' AND s.device_id = e.bound_device_id)
+    )
+  LIMIT 1;
+
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('ok', false, 'status', 401, 'message', 'សម័យប្រើប្រាស់មិនត្រឹមត្រូវ ឬឧបករណ៍មិនត្រូវគ្នា។');
+  END IF;
+
+  SELECT * INTO v_target
+  FROM public.app_sessions s
+  WHERE s.id = p_session_id
+    AND s.emp_id = v_emp.emp_id
+    AND s.revoked_at IS NULL
+    AND s.expires_at > now()
+  LIMIT 1;
+
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('ok', false, 'code', 'NOT_FOUND', 'message', 'រកមិនឃើញសម័យប្រើប្រាស់សកម្មនេះ ឬត្រូវបានបិទរួចហើយ។');
+  END IF;
+
+  IF v_target.token_hash = v_token_hash THEN
+    RETURN jsonb_build_object('ok', false, 'code', 'CANNOT_REVOKE_CURRENT', 'message', 'សូមប្រើប៊ូតុងចាកចេញ (Log Out) ដើម្បីបិទឧបករណ៍បច្ចុប្បន្ន។');
+  END IF;
+
+  UPDATE public.app_sessions
+  SET revoked_at = now()
+  WHERE id = v_target.id
+    AND emp_id = v_emp.emp_id
+    AND revoked_at IS NULL;
+
+  PERFORM public._insert_server_audit_log(
+    v_emp.emp_id,
+    'REVOKE_DEVICE_SESSION',
+    v_emp.emp_id,
+    format('បានបិទសម័យប្រើប្រាស់លើឧបករណ៍: %s', coalesce(nullif(btrim(v_target.device_label), ''), 'ឧបករណ៍មិនស្គាល់')),
+    'OK',
+    coalesce(v_emp.role, 'Admin'),
+    v_emp.name
+  );
+
+  RETURN jsonb_build_object('ok', true);
+END;
+$$;
+
+-- Revoke all other active sessions belonging strictly to the authenticated actor
+CREATE OR REPLACE FUNCTION public.app_revoke_other_own_sessions(
+  p_actor_emp_id text,
+  p_actor_token text
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions
+AS $$
+DECLARE
+  v_token text := btrim(coalesce(p_actor_token, ''));
+  v_emp_id text := btrim(coalesce(p_actor_emp_id, ''));
+  v_token_hash text;
+  v_emp public.employees%ROWTYPE;
+  v_revoked_count integer := 0;
+BEGIN
+  IF v_emp_id = '' OR v_token = '' THEN
+    RETURN jsonb_build_object('ok', false, 'status', 401, 'message', 'ត្រូវការការផ្ទៀងផ្ទាត់គណនី និងសម័យប្រើប្រាស់ (Unauthorized)។');
+  END IF;
+
+  v_token_hash := encode(extensions.digest(v_token, 'sha256'), 'hex');
+
+  SELECT e.* INTO v_emp
+  FROM public.app_sessions s
+  JOIN public.employees e ON e.emp_id = s.emp_id
+  WHERE s.emp_id = v_emp_id
+    AND s.token_hash = v_token_hash
+    AND s.revoked_at IS NULL
+    AND s.expires_at > now()
+    AND lower(coalesce(e.status, '')) = 'active'
+    AND (
+      lower(coalesce(e.role, 'staff')) = 'admin'
+      OR (coalesce(e.bound_device_id, '') <> '' AND s.device_id = e.bound_device_id)
+    )
+  LIMIT 1;
+
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('ok', false, 'status', 401, 'message', 'សម័យប្រើប្រាស់មិនត្រឹមត្រូវ ឬឧបករណ៍មិនត្រូវគ្នា។');
+  END IF;
+
+  UPDATE public.app_sessions
+  SET revoked_at = now()
+  WHERE emp_id = v_emp.emp_id
+    AND token_hash <> v_token_hash
+    AND revoked_at IS NULL;
+
+  GET DIAGNOSTICS v_revoked_count = ROW_COUNT;
+
+  IF v_revoked_count > 0 THEN
+    PERFORM public._insert_server_audit_log(
+      v_emp.emp_id,
+      'REVOKE_OTHER_DEVICE_SESSIONS',
+      v_emp.emp_id,
+      format('បានបិទសម័យប្រើប្រាស់ឧបករណ៍ផ្សេងៗទាំងអស់ (%s ឧបករណ៍)', v_revoked_count),
+      'OK',
+      coalesce(v_emp.role, 'Admin'),
+      v_emp.name
+    );
+  END IF;
+
+  RETURN jsonb_build_object('ok', true, 'revoked_count', v_revoked_count);
 END;
 $$;
 
@@ -859,8 +1090,10 @@ BEGIN
       AND s.expires_at > now()
       AND lower(coalesce(e.status, '')) = 'active'
       AND lower(coalesce(e.role, 'staff')) = ANY(p_allowed_roles)
-      AND coalesce(e.bound_device_id, '') <> ''
-      AND s.device_id = e.bound_device_id
+      AND (
+        lower(coalesce(e.role, 'staff')) = 'admin'
+        OR (coalesce(e.bound_device_id, '') <> '' AND s.device_id = e.bound_device_id)
+      )
   ) INTO v_ok;
 
   IF v_ok THEN
@@ -906,8 +1139,10 @@ BEGIN
     AND s.revoked_at IS NULL
     AND s.expires_at > now()
     AND lower(coalesce(e.status, '')) = 'active'
-    AND coalesce(e.bound_device_id, '') <> ''
-    AND s.device_id = e.bound_device_id
+    AND (
+      lower(coalesce(e.role, 'staff')) = 'admin'
+      OR (coalesce(e.bound_device_id, '') <> '' AND s.device_id = e.bound_device_id)
+    )
   LIMIT 1;
 
   IF NOT FOUND THEN
@@ -986,8 +1221,10 @@ BEGIN
     AND s.revoked_at IS NULL
     AND s.expires_at > now()
     AND lower(coalesce(e.status, '')) = 'active'
-    AND coalesce(e.bound_device_id, '') <> ''
-    AND s.device_id = e.bound_device_id
+    AND (
+      lower(coalesce(e.role, 'staff')) = 'admin'
+      OR (coalesce(e.bound_device_id, '') <> '' AND s.device_id = e.bound_device_id)
+    )
   LIMIT 1;
 
   IF NOT FOUND THEN
@@ -1345,7 +1582,9 @@ BEGIN
     );
   END IF;
 
-  IF coalesce(v_emp.bound_device_id, '') <> '' AND v_emp.bound_device_id <> v_clean_device_id THEN
+  IF lower(coalesce(v_emp.role, 'staff')) <> 'admin'
+    AND coalesce(v_emp.bound_device_id, '') <> ''
+    AND v_emp.bound_device_id <> v_clean_device_id THEN
     RETURN jsonb_build_object(
       'ok', false,
       'code', 'DEVICE_LOCKED',
@@ -1391,7 +1630,7 @@ BEGIN
     RETURNING * INTO v_emp;
   END IF;
 
-  v_session_token := public.issue_app_session(v_emp.emp_id, v_emp.bound_device_id);
+  v_session_token := public.issue_app_session(v_emp.emp_id, v_clean_device_id, p_device_label);
 
   RETURN jsonb_build_object(
     'ok', true,
@@ -1488,7 +1727,7 @@ BEGIN
   VALUES ('Bootstrap_Admin_Completed', 'true', now())
   ON CONFLICT (config_name) DO UPDATE SET config_value = 'true', updated_at = now();
 
-  v_session_token := public.issue_app_session(v_emp.emp_id, v_emp.bound_device_id);
+  v_session_token := public.issue_app_session(v_emp.emp_id, v_emp.bound_device_id, p_device_label);
 
   RETURN jsonb_build_object(
     'ok', true,
@@ -2758,6 +2997,17 @@ BEGIN
 
   IF v_target_emp <> p_actor_emp_id AND NOT v_can_manual THEN
     RETURN jsonb_build_object('ok', false, 'message', 'អ្នកមិនមានសិទ្ធិស្កេនវត្តមានជំនួសបុគ្គលិកផ្សេងទេ។');
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM public.employees
+    WHERE emp_id = v_target_emp
+      AND lower(coalesce(role, 'staff')) = 'admin'
+  ) THEN
+    RETURN jsonb_build_object(
+      'ok', false,
+      'message', 'គណនី Admin ប្រើសម្រាប់គ្រប់គ្រងប្រព័ន្ធប៉ុណ្ណោះ — មិនតម្រូវឱ្យស្កេនវត្តមាន (Check-In / Check-Out) ទេ។'
+    );
   END IF;
 
   IF v_status NOT IN ('Present', 'Late', 'Half Day', 'On Leave') THEN
@@ -4042,7 +4292,7 @@ BEGIN
 END $$;
 
 -- 6.4 Explicit RPC grants (internal helpers stay revoked from PUBLIC/anon/authenticated)
-REVOKE ALL ON FUNCTION public.issue_app_session(text, text) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.issue_app_session(text, text, text) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public._touch_app_session(text, text) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public._insert_server_audit_log(text, text, text, text, text, text, text) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public._verify_office_qr_secret_internal(text) FROM PUBLIC, anon, authenticated;
@@ -4052,6 +4302,9 @@ REVOKE ALL ON FUNCTION public.is_verified_bound_actor(text, text, text[]) FROM P
 REVOKE ALL ON FUNCTION public.app_actor_has_permission(text, text, text[], text, text) FROM PUBLIC;
 
 REVOKE ALL ON FUNCTION public.app_revoke_session(text, text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.app_list_own_sessions(text, text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.app_revoke_own_session_by_id(text, text, uuid) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.app_revoke_other_own_sessions(text, text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.verify_actor_session(text, text, text[], text, text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.check_app_bootstrap_status() FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.verify_employee_pin_login(text, text, text, text) FROM PUBLIC;
@@ -4077,6 +4330,9 @@ REVOKE ALL ON FUNCTION public.app_write_loan(text, text, text, jsonb) FROM PUBLI
 REVOKE ALL ON FUNCTION public.app_write_audit_log(text, text, jsonb) FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION public.app_revoke_session(text, text) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.app_list_own_sessions(text, text) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.app_revoke_own_session_by_id(text, text, uuid) TO anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.app_revoke_other_own_sessions(text, text) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.verify_actor_session(text, text, text[], text, text) TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.check_app_bootstrap_status() TO anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.verify_employee_pin_login(text, text, text, text) TO anon, authenticated;

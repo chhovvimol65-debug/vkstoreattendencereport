@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef, lazy, Suspense } from 'react';
-import { Loader2, AlertCircle, RefreshCw, ShieldAlert } from 'lucide-react';
+import { Loader2, AlertCircle, RefreshCw, ShieldAlert, LogOut } from 'lucide-react';
 import { Sidebar } from './components/Sidebar';
 import { TopHeader } from './components/TopHeader';
 import { MobileAppHome } from './components/MobileAppHome';
@@ -376,22 +376,53 @@ export default function App() {
             </div>
           )}
 
-          {!isSyncing && syncError && (
-            <div className="no-print mb-4 px-4 py-3 rounded-xl bg-rose-50 border border-rose-300 text-rose-900 text-sm font-medium flex flex-wrap items-center justify-between gap-2.5">
-              <div className="flex items-center gap-2 min-w-0">
-                <AlertCircle className="w-4 h-4 text-rose-700 shrink-0" />
-                <span className="break-words">{syncError}</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => void handleManualRefreshAll()}
-                className="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-sm font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+          {!isSyncing && syncError && (() => {
+            const isSessionError = /សម័យប្រើប្រាស់|Session Token|ឧបករណ៍មិនត្រូវគ្នា|unauthorized/i.test(
+              syncError
+            );
+            return (
+              <div
+                className={`no-print mb-4 px-4 py-3 rounded-xl border text-sm font-medium flex flex-wrap items-center justify-between gap-2.5 ${
+                  isSessionError
+                    ? 'bg-amber-50 border-amber-300 text-amber-950'
+                    : 'bg-rose-50 border-rose-300 text-rose-900'
+                }`}
               >
-                <RefreshCw className="w-4 h-4" />
-                <span>សាកល្បងម្តងទៀត</span>
-              </button>
-            </div>
-          )}
+                <div className="flex items-center gap-2 min-w-0">
+                  <AlertCircle
+                    className={`w-4 h-4 shrink-0 ${
+                      isSessionError ? 'text-amber-700' : 'text-rose-700'
+                    }`}
+                  />
+                  <span className="break-words">{syncError}</span>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  {isSessionError && (
+                    <button
+                      type="button"
+                      onClick={handleLogout}
+                      className="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+                    >
+                      <LogOut className="w-4 h-4" />
+                      <span>ចូលប្រើឡើងវិញ</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void handleManualRefreshAll()}
+                    className={`min-h-[38px] px-3.5 py-1.5 rounded-lg text-white text-sm font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer ${
+                      isSessionError
+                        ? 'bg-amber-700 hover:bg-amber-800'
+                        : 'bg-rose-600 hover:bg-rose-700'
+                    }`}
+                  >
+                    <RefreshCw className="w-4 h-4" />
+                    <span>សាកល្បងម្តងទៀត</span>
+                  </button>
+                </div>
+              </div>
+            );
+          })()}
 
           {showMobileHome ? (
             <MobileAppHome
@@ -668,6 +699,9 @@ export default function App() {
               currentUser={currentUser}
               currentDeviceInfo={store.getCurrentDeviceInfo()}
               onRefreshLocalCache={() => store.refreshLocalCacheSafely()}
+              onListActiveSessions={() => store.listOwnActiveSessions()}
+              onRevokeSessionById={(sessionId) => store.revokeOwnSessionById(sessionId)}
+              onRevokeOtherSessions={() => store.revokeOtherOwnSessions()}
             />
           )}
 

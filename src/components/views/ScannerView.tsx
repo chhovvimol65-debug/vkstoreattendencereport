@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
-import { Camera } from 'lucide-react';
+import { Camera, ShieldCheck } from 'lucide-react';
 import {
   AttendanceRecord,
   SystemSettings,
@@ -72,6 +72,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
   onSendTelegramNotification,
 }) => {
   const emp = currentUser?.employee;
+  const isAdminAccount = (emp?.role || '').toLowerCase() === 'admin';
   const isStaff = requiresStrictAttendance(emp?.role || 'Staff');
 
   const activeShiftConfig = useMemo(
@@ -106,9 +107,9 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
 
   // Verify live today's attendance from Supabase on mount / employee change so completed scans lock immediately
   useEffect(() => {
-    if (!emp?.emp_id || !onSyncTodayAttendance) return;
+    if (isAdminAccount || !emp?.emp_id || !onSyncTodayAttendance) return;
     void onSyncTodayAttendance(emp.emp_id);
-  }, [emp?.emp_id, onSyncTodayAttendance]);
+  }, [isAdminAccount, emp?.emp_id, onSyncTodayAttendance]);
 
   const dayOffConfig = useMemo(() => parseDayOffConfigFromSettings(settings), [settings]);
   const weeklySchedulesMap = useMemo(
@@ -448,6 +449,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
   }, [hasCompanyCoords, storeLat, storeLng, allowedRadius, fetchBestGpsPosition]);
 
   useEffect(() => {
+    if (isAdminAccount) return;
     if (!hasCompanyCoords) {
       setCurrentCoords(null);
       setDistance(null);
@@ -509,7 +511,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
     return () => {
       navigator.geolocation.clearWatch(bgWatchId);
     };
-  }, [hasCompanyCoords, simulationMode, isStaff, storeLat, storeLng, allowedRadius, captureRealLocation]);
+  }, [isAdminAccount, hasCompanyCoords, simulationMode, isStaff, storeLat, storeLng, allowedRadius, captureRealLocation]);
 
   const dispatchTelegramInBackground = useCallback(
     (
@@ -985,6 +987,38 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
     activeShiftTitle,
     shiftState,
   });
+
+  if (isAdminAccount) {
+    return (
+      <div className="max-w-xl mx-auto py-6 sm:py-10">
+        <section className="bg-white rounded-3xl border border-slate-200 shadow-xs overflow-hidden">
+          <div className="bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 px-6 py-7 text-center text-white">
+            <div className="w-14 h-14 rounded-2xl bg-white/10 border border-white/15 flex items-center justify-center mx-auto mb-3.5">
+              <ShieldCheck className="w-7 h-7 text-indigo-300" />
+            </div>
+            <h2 className="font-muol text-lg sm:text-xl leading-relaxed">
+              គណនីគ្រប់គ្រងប្រព័ន្ធ (Admin)
+            </h2>
+            <p className="text-sm text-indigo-200/90 mt-1">
+              {emp?.name} · {emp?.emp_id}
+            </p>
+          </div>
+
+          <div className="p-6 space-y-4 text-center">
+            <p className="text-sm sm:text-[15px] text-slate-700 leading-relaxed">
+              គណនី Admin ត្រូវបានកំណត់សម្រាប់គ្រប់គ្រងប្រព័ន្ធប៉ុណ្ណោះ —
+              មិនតម្រូវឱ្យស្កេនវត្តមាន (Check-In / Check-Out) ឡើយ។
+            </p>
+            <div className="rounded-2xl bg-indigo-50/70 border border-indigo-200/80 p-4 text-xs sm:text-sm text-indigo-950 leading-relaxed text-left">
+              អ្នកអាចប្រើគណនី Admin នេះចូលប្រើលើច្រើនឧបករណ៍ក្នុងពេលតែមួយបានដោយសេរី
+              និងអាចពិនិត្យ ឬបិទសម័យប្រើប្រាស់លើឧបករណ៍ណាមួយនៅក្នុង
+              <span className="font-bold"> ការកំណត់ផ្ទាល់ខ្លួន → ឧបករណ៍ដែលកំពុងចូលប្រើ</span>។
+            </div>
+          </div>
+        </section>
+      </div>
+    );
+  }
 
   return (
     <div className="max-w-lg mx-auto lg:max-w-4xl lg:grid lg:grid-cols-12 lg:gap-6 lg:items-start space-y-4 lg:space-y-0 pb-6">

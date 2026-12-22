@@ -209,6 +209,15 @@ class AppStore {
   public changeOwnPin(currentPin: string, newPin: string) {
     return authDomain.changeOwnPin(this.ctx, currentPin, newPin);
   }
+  public listOwnActiveSessions() {
+    return authDomain.listOwnActiveSessions(this.ctx);
+  }
+  public revokeOwnSessionById(sessionId: string) {
+    return authDomain.revokeOwnSessionById(this.ctx, sessionId);
+  }
+  public revokeOtherOwnSessions() {
+    return authDomain.revokeOtherOwnSessions(this.ctx);
+  }
   public refreshLocalCacheSafely() { return authDomain.refreshLocalCacheSafely(this.ctx); }
 
   public getShiftConfig() { return shiftsDomain.getShiftConfig(this.ctx); }

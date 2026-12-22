@@ -9,6 +9,7 @@ import {
   KeyRound,
   Lock,
   Mail,
+  MonitorSmartphone,
   Phone,
   RotateCcw,
   Shield,
@@ -236,26 +237,33 @@ export const EmployeeDirectoryList: React.FC<EmployeeDirectoryListProps> = ({
                     </div>
 
                     <div className="min-w-0 col-span-2 pt-2 border-t border-slate-200/70 flex flex-wrap items-center justify-between gap-2">
-                      <div className="inline-flex items-center gap-1.5 min-w-0">
-                        <Smartphone
-                          className={`w-3.5 h-3.5 shrink-0 ${
-                            emp.is_device_bound || emp.bound_device_id
-                              ? 'text-emerald-600'
-                              : 'text-slate-400'
-                          }`}
-                        />
-                        <span
-                          className={`font-semibold truncate ${
-                            emp.is_device_bound || emp.bound_device_id
-                              ? 'text-emerald-700'
-                              : 'text-slate-600'
-                          }`}
-                        >
-                          {emp.is_device_bound || emp.bound_device_id
-                            ? `បានចង (${emp.bound_device_label || 'បានផ្ទៀងផ្ទាត់'})`
-                            : 'មិនទាន់ចងឧបករណ៍'}
-                        </span>
-                      </div>
+                      {emp.role.toLowerCase() === 'admin' ? (
+                        <div className="inline-flex items-center gap-1.5 min-w-0 text-indigo-700 font-semibold">
+                          <MonitorSmartphone className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                          <span className="truncate">ច្រើនឧបករណ៍ (Admin)</span>
+                        </div>
+                      ) : (
+                        <div className="inline-flex items-center gap-1.5 min-w-0">
+                          <Smartphone
+                            className={`w-3.5 h-3.5 shrink-0 ${
+                              emp.is_device_bound || emp.bound_device_id
+                                ? 'text-emerald-600'
+                                : 'text-slate-400'
+                            }`}
+                          />
+                          <span
+                            className={`font-semibold truncate ${
+                              emp.is_device_bound || emp.bound_device_id
+                                ? 'text-emerald-700'
+                                : 'text-slate-600'
+                            }`}
+                          >
+                            {emp.is_device_bound || emp.bound_device_id
+                              ? `បានចង (${emp.bound_device_label || 'បានផ្ទៀងផ្ទាត់'})`
+                              : 'មិនទាន់ចងឧបករណ៍'}
+                          </span>
+                        </div>
+                      )}
                       <div
                         className={`inline-flex items-center gap-1 font-mono ${
                           emp.has_pin || emp.login_pin
@@ -289,7 +297,11 @@ export const EmployeeDirectoryList: React.FC<EmployeeDirectoryListProps> = ({
                         className="min-h-[42px] px-3 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 font-bold text-xs inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
                       >
                         <RotateCcw className="w-3.5 h-3.5 shrink-0" />
-                        <span>Reset ឧបករណ៍</span>
+                        <span>
+                          {emp.role.toLowerCase() === 'admin'
+                            ? 'បិទគ្រប់ឧបករណ៍'
+                            : 'Reset ឧបករណ៍'}
+                        </span>
                       </button>
                     )}
                     {canEdit && !isProtectedAccount && (
@@ -527,7 +539,14 @@ export const EmployeeDirectoryList: React.FC<EmployeeDirectoryListProps> = ({
 
                       {/* Device & PIN */}
                       <td className="w-px whitespace-nowrap py-3.5 px-3 align-middle">
-                        {emp.is_device_bound || emp.bound_device_id ? (
+                        {emp.role.toLowerCase() === 'admin' ? (
+                          <div className="text-xs">
+                            <span className="font-bold text-indigo-700 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-indigo-50 border border-indigo-200/80">
+                              <MonitorSmartphone className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                              <span>ច្រើនឧបករណ៍ (Admin)</span>
+                            </span>
+                          </div>
+                        ) : emp.is_device_bound || emp.bound_device_id ? (
                           <div className="text-xs">
                             <span className="font-bold text-emerald-700 inline-flex items-center gap-1.5">
                               <Smartphone className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
@@ -585,7 +604,11 @@ export const EmployeeDirectoryList: React.FC<EmployeeDirectoryListProps> = ({
                               type="button"
                               onClick={() => onResetDevice(emp)}
                               className="min-h-[36px] px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 font-bold text-xs inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
-                              title="Reset ការចងឧបករណ៍ (Admin Only)"
+                              title={
+                                emp.role.toLowerCase() === 'admin'
+                                  ? 'បិទសម័យប្រើប្រាស់គ្រប់ឧបករណ៍ (Admin Only)'
+                                  : 'Reset ការចងឧបករណ៍ (Admin Only)'
+                              }
                             >
                               <RotateCcw className="w-3.5 h-3.5 shrink-0" />
                               <span>Reset</span>

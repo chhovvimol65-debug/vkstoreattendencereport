@@ -149,17 +149,30 @@ export function mapSupabaseEmployeeRow(
   };
 }
 
-export async function refreshEmployeesFromSupabase(
+function isUnauthorizedSyncError(err: SupabaseErrorLike): boolean {
+  if (!err) return false;
+  if (err.code === 'UNAUTHORIZED') return true;
+  return /សម័យប្រើប្រាស់មិនត្រឹមត្រូវ|ឧបករណ៍មិនត្រូវគ្នា|unauthorized/i.test(err.message || '');
+}
+
+function buildSessionExpiredMessage(hasSessionToken: boolean): string {
+  if (!hasSessionToken) {
+    return 'សម័យប្រើប្រាស់មិនទាន់មាន Session Token ត្រឹមត្រូវទេ។ សូមចុច "ចូលប្រើឡើងវិញ" ដើម្បីចូលគណនីម្តងទៀត។';
+  }
+  return 'សម័យប្រើប្រាស់បានផុតកំណត់ ឬឧបករណ៍មិនត្រូវគ្នា។ សូមចុច "ចូលប្រើឡើងវិញ" ដើម្បីបន្តប្រើប្រាស់។';
+}
+
+async function refreshEmployeesInternal(
   ctx: StoreContext,
   throwOnError = false
-): Promise<Employee[]> {
+): Promise<{ employees: Employee[]; error: SupabaseErrorLike }> {
   try {
     const actorEmp = ctx.state.currentUser?.employee;
     if (!actorEmp) {
       if (throwOnError) {
         throw new Error('សូមចូលប្រើប្រាស់គណនីជាមុនសិន ដើម្បីទាញទិន្នន័យបុគ្គលិក។');
       }
-      return ctx.state.employees;
+      return { employees: ctx.state.employees, error: null };
     }
 
     let empRows: SupabaseRow[] | null = null;
@@ -197,11 +210,14 @@ export async function refreshEmployeesFromSupabase(
     if (empErr) {
       ctx.state.isSupabaseConnected = false;
       if (throwOnError) {
+        if (isUnauthorizedSyncError(empErr)) {
+          throw new Error(buildSessionExpiredMessage(Boolean(ctx.state.sessionToken)));
+        }
         throw new Error(
           `មិនអាចទាញទិន្នន័យបុគ្គលិកពី Supabase Database បានទេ (${empErr.message})។ សូមពិនិត្យការកំណត់ RLS Policy ឬអ៊ីនធឺណិត។`
         );
       }
-      return ctx.state.employees;
+      return { employees: ctx.state.employees, error: empErr };
     }
 
     ctx.state.isSupabaseConnected = true;
@@ -233,12 +249,23 @@ export async function refreshEmployeesFromSupabase(
       }
       ctx.notify();
     }
-    return ctx.state.employees;
+    return { employees: ctx.state.employees, error: null };
   } catch (err) {
     if (throwOnError) throw err;
     console.warn('Supabase live employee refresh warning:', err);
-    return ctx.state.employees;
+    return {
+      employees: ctx.state.employees,
+      error: { message: err instanceof Error ? err.message : 'Employee refresh error' },
+    };
   }
+}
+
+export async function refreshEmployeesFromSupabase(
+  ctx: StoreContext,
+  throwOnError = false
+): Promise<Employee[]> {
+  const res = await refreshEmployeesInternal(ctx, throwOnError);
+  return res.employees;
 }
 
 export function mapSupabaseAttendanceRow(
@@ -536,9 +563,16 @@ export async function syncFromSupabase(ctx: StoreContext): Promise<void> {
         return;
       }
 
-      await refreshEmployeesFromSupabase(ctx, false);
+      const empRefresh = await refreshEmployeesInternal(ctx, false);
+      if (isUnauthorizedSyncError(empRefresh.error)) {
+        ctx.state.isSupabaseConnected = false;
+        ctx.state.syncError = buildSessionExpiredMessage(Boolean(ctx.state.sessionToken));
+        return;
+      }
       if (!ctx.state.isSupabaseConnected) {
-        syncErrors.push('employees');
+        syncErrors.push(
+          empRefresh.error?.message ? `employees (${empRefresh.error.message})` : 'employees'
+        );
       }
 
       if (ctx.state.syncGeneration !== gen) return;
@@ -564,6 +598,11 @@ export async function syncFromSupabase(ctx: StoreContext): Promise<void> {
       const { data: deptRows, error: deptErr } = deptRpc.usedRpc
         ? { data: deptRpc.rows, error: deptRpc.error }
         : await supabase.from('departments').select('*');
+      if (isUnauthorizedSyncError(deptErr)) {
+        ctx.state.isSupabaseConnected = false;
+        ctx.state.syncError = buildSessionExpiredMessage(Boolean(ctx.state.sessionToken));
+        return;
+      }
       if (deptErr) {
         syncErrors.push(`departments (${deptErr.message})`);
       } else if (Array.isArray(deptRows)) {

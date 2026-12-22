@@ -1,4 +1,9 @@
-import type { AccountingEntry, CurrentUser, Employee } from '../../../types';
+import type {
+  AccountingEntry,
+  ActiveSessionInfo,
+  CurrentUser,
+  Employee,
+} from '../../../types';
 import { MISSING_SUPABASE_ENV_MESSAGE } from '../../../config/supabaseEnv';
 import {
   canUserDo,
@@ -176,6 +181,10 @@ export function logout(ctx: StoreContext): void {
 }
 
 export function validateDeviceForEmployee(ctx: StoreContext, emp: Employee): void {
+  if ((emp.role || '').toLowerCase() === 'admin') {
+    return;
+  }
+
   const deviceId = getOrCreateDeviceId();
 
   if (emp.bound_device_id && emp.bound_device_id !== deviceId) {
@@ -628,4 +637,131 @@ export async function refreshLocalCacheSafely(ctx: StoreContext): Promise<void> 
   ctx.state.lastSettingsSyncedAt = 0;
   ctx.state.attendanceRangeSyncCache.clear();
   await ctx.syncFromSupabase();
+}
+
+export async function listOwnActiveSessions(ctx: StoreContext): Promise<ActiveSessionInfo[]> {
+  const emp = ctx.state.currentUser?.employee;
+  const token = ctx.state.sessionToken;
+  if (!emp || !token) {
+    throw new Error('សូមចូលប្រើប្រាស់គណនីឡើងវិញ ដើម្បីមើលបញ្ជីឧបករណ៍ដែលកំពុងសកម្ម។');
+  }
+  if (!SUPABASE_ENV.isConfigured) {
+    throw new Error(SUPABASE_ENV.errorMessage || MISSING_SUPABASE_ENV_MESSAGE);
+  }
+
+  const { data, error } = await supabase.rpc('app_list_own_sessions', {
+    p_actor_emp_id: emp.emp_id,
+    p_actor_token: token,
+  });
+
+  if (error) {
+    if (isMissingFunctionError(error)) {
+      throw new Error(
+        'មុខងារគ្រប់គ្រងឧបករណ៍សកម្ម (app_list_own_sessions RPC) មិនទាន់ត្រូវបានដំឡើងក្នុង Supabase ទេ។ សូម Run ឯកសារ supabase/MASTER_MIGRATION.sql ក្នុង Supabase SQL Editor ជាមុនសិន។'
+      );
+    }
+    throw new Error(`មិនអាចទាញបញ្ជីឧបករណ៍សកម្មបានទេ (${error.message})។`);
+  }
+
+  const payload = (data && typeof data === 'object' ? data : {}) as {
+    ok?: boolean;
+    message?: string;
+    sessions?: Array<{
+      id?: string;
+      device_label?: string | null;
+      created_at?: string;
+      last_used_at?: string;
+      expires_at?: string;
+      is_current?: boolean;
+    }>;
+  };
+
+  if (!payload.ok) {
+    throw new Error(payload.message || 'មិនអាចទាញបញ្ជីឧបករណ៍សកម្មបានទេ។');
+  }
+
+  return Array.isArray(payload.sessions)
+    ? payload.sessions
+        .filter((s) => Boolean(s && s.id))
+        .map((s) => ({
+          id: String(s.id),
+          device_label: (s.device_label || 'ឧបករណ៍មិនស្គាល់').trim(),
+          created_at: s.created_at || '',
+          last_used_at: s.last_used_at || '',
+          expires_at: s.expires_at || '',
+          is_current: Boolean(s.is_current),
+        }))
+    : [];
+}
+
+export async function revokeOwnSessionById(
+  ctx: StoreContext,
+  sessionId: string
+): Promise<void> {
+  const emp = ctx.state.currentUser?.employee;
+  const token = ctx.state.sessionToken;
+  if (!emp || !token) {
+    throw new Error('សូមចូលប្រើប្រាស់គណនីឡើងវិញ ដើម្បីបិទសម័យប្រើប្រាស់។');
+  }
+  if (!SUPABASE_ENV.isConfigured) {
+    throw new Error(SUPABASE_ENV.errorMessage || MISSING_SUPABASE_ENV_MESSAGE);
+  }
+  if (!sessionId || !sessionId.trim()) {
+    throw new Error('មិនបានបញ្ជាក់លេខសម្គាល់ឧបករណ៍ទេ។');
+  }
+
+  const { data, error } = await supabase.rpc('app_revoke_own_session_by_id', {
+    p_actor_emp_id: emp.emp_id,
+    p_actor_token: token,
+    p_session_id: sessionId.trim(),
+  });
+
+  if (error) {
+    if (isMissingFunctionError(error)) {
+      throw new Error(
+        'មុខងារបិទសម័យប្រើប្រាស់ (app_revoke_own_session_by_id RPC) មិនទាន់ត្រូវបានដំឡើងក្នុង Supabase ទេ។ សូម Run ឯកសារ supabase/MASTER_MIGRATION.sql ក្នុង Supabase SQL Editor ជាមុនសិន។'
+      );
+    }
+    throw new Error(`មិនអាចបិទសម័យប្រើប្រាស់បានទេ (${error.message})។`);
+  }
+
+  const rpcRes = parseRpcActionResponse(data);
+  if (!rpcRes?.ok) {
+    throw new Error(rpcRes?.message || 'មិនអាចបិទសម័យប្រើប្រាស់លើឧបករណ៍នេះបានទេ។');
+  }
+}
+
+export async function revokeOtherOwnSessions(ctx: StoreContext): Promise<number> {
+  const emp = ctx.state.currentUser?.employee;
+  const token = ctx.state.sessionToken;
+  if (!emp || !token) {
+    throw new Error('សូមចូលប្រើប្រាស់គណនីឡើងវិញ ដើម្បីបិទសម័យប្រើប្រាស់។');
+  }
+  if (!SUPABASE_ENV.isConfigured) {
+    throw new Error(SUPABASE_ENV.errorMessage || MISSING_SUPABASE_ENV_MESSAGE);
+  }
+
+  const { data, error } = await supabase.rpc('app_revoke_other_own_sessions', {
+    p_actor_emp_id: emp.emp_id,
+    p_actor_token: token,
+  });
+
+  if (error) {
+    if (isMissingFunctionError(error)) {
+      throw new Error(
+        'មុខងារបិទឧបករណ៍ផ្សេងៗទាំងអស់ (app_revoke_other_own_sessions RPC) មិនទាន់ត្រូវបានដំឡើងក្នុង Supabase ទេ។ សូម Run ឯកសារ supabase/MASTER_MIGRATION.sql ក្នុង Supabase SQL Editor ជាមុនសិន។'
+      );
+    }
+    throw new Error(`មិនអាចបិទសម័យប្រើប្រាស់ឧបករណ៍ផ្សេងៗបានទេ (${error.message})។`);
+  }
+
+  const payload = (data && typeof data === 'object' ? data : {}) as {
+    ok?: boolean;
+    message?: string;
+    revoked_count?: number;
+  };
+  if (!payload.ok) {
+    throw new Error(payload.message || 'មិនអាចបិទសម័យប្រើប្រាស់ឧបករណ៍ផ្សេងៗបានទេ។');
+  }
+  return typeof payload.revoked_count === 'number' ? payload.revoked_count : 0;
 }
