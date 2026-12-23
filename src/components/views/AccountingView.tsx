@@ -9,6 +9,7 @@ import {
 import {
   AccountingDivisionId,
   AccountingEntry,
+  AccountingEntryUpdate,
   CurrentUser,
   SystemSettings,
 } from '../../types';
@@ -44,6 +45,7 @@ interface AccountingViewProps {
   currentUser: CurrentUser | null;
   settings: SystemSettings;
   onAddEntry: (entry: Omit<AccountingEntry, 'id' | 'entry_id' | 'status'>) => void;
+  onUpdateEntry?: (id: string, updates: AccountingEntryUpdate) => void;
   onVoidEntry: (id: string) => void;
   onUpdateEntryDivision?: (id: string, division: AccountingDivisionId) => void;
   onSaveDivisionNames: (updates: Partial<SystemSettings>) => void;
@@ -63,6 +65,7 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
   currentUser,
   settings,
   onAddEntry,
+  onUpdateEntry,
   onVoidEntry,
   onSaveDivisionNames,
   onSendAccountingTelegram,
@@ -77,16 +80,29 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
 
   // Multi-Step Wizard Modal State (0: Amount/Type, 1: Category/Division, 2: Confirm Details)
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editingEntry, setEditingEntry] = useState<AccountingEntry | null>(null);
   const [modalMode, setModalMode] = useState<'income' | 'expense'>('income');
   const [wizardStep, setWizardStep] = useState<number>(0);
   const [initialDraftMeta, setInitialDraftMeta] = useState<{
     date: string;
     type: 'income' | 'expense';
     division: AccountingDivisionId;
+    category: string;
+    amountStr: string;
+    actualCashStr: string;
+    qrAmountStr: string;
+    currency: 'KHR' | 'USD';
+    description: string;
   }>(() => ({
     date: new Date().toISOString().slice(0, 10),
     type: 'income',
     division: 'div1',
+    category: DEFAULT_CATEGORIES.income[0],
+    amountStr: '',
+    actualCashStr: '',
+    qrAmountStr: '',
+    currency: 'KHR',
+    description: '',
   }));
   const [entryDraft, setEntryDraft] = useState<EntryWizardDraft>(() => ({
     type: 'income',
@@ -268,14 +284,15 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
   const isFormDirty = useMemo(() => {
     if (!isModalOpen) return false;
     return (
-      entryDraft.amountStr.trim() !== '' ||
-      entryDraft.actualCashStr.trim() !== '' ||
-      entryDraft.qrAmountStr.trim() !== '' ||
-      entryDraft.description.trim() !== '' ||
+      entryDraft.amountStr.trim() !== initialDraftMeta.amountStr.trim() ||
+      entryDraft.actualCashStr.trim() !== initialDraftMeta.actualCashStr.trim() ||
+      entryDraft.qrAmountStr.trim() !== initialDraftMeta.qrAmountStr.trim() ||
+      entryDraft.description.trim() !== initialDraftMeta.description.trim() ||
       entryDraft.date !== initialDraftMeta.date ||
       entryDraft.division !== initialDraftMeta.division ||
       entryDraft.type !== initialDraftMeta.type ||
-      entryDraft.currency !== 'KHR' ||
+      entryDraft.currency !== initialDraftMeta.currency ||
+      entryDraft.category !== initialDraftMeta.category ||
       entryDraft.categoryTouched
     );
   }, [isModalOpen, entryDraft, initialDraftMeta]);
@@ -349,12 +366,15 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
     if (!targetDate) return used;
     for (const e of entries) {
       if (e.status !== 'Active') continue;
+      if (editingEntry && (e.id === editingEntry.id || e.entry_id === editingEntry.entry_id)) {
+        continue;
+      }
       if (e.type !== entryDraft.type) continue;
       if ((e.date || '').slice(0, 10) !== targetDate) continue;
       used.add(resolveEntryDivision(e));
     }
     return used;
-  }, [entries, entryDraft.date, entryDraft.type]);
+  }, [entries, editingEntry, entryDraft.date, entryDraft.type]);
 
   const isSelectedDivisionDuplicate = usedDivisionsForDraftContext.has(entryDraft.division);
 
@@ -376,11 +396,18 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
 
     const defaultCategory = categoryOptions[type][0] || DEFAULT_CATEGORIES[type][0];
 
+    setEditingEntry(null);
     setModalMode(type);
     setInitialDraftMeta({
       date: today,
       type,
       division: chosenDiv,
+      category: defaultCategory,
+      amountStr: '',
+      actualCashStr: '',
+      qrAmountStr: '',
+      currency: 'KHR',
+      description: '',
     });
     setEntryDraft({
       type,
@@ -392,6 +419,55 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
       qrAmountStr: '',
       currency: 'KHR',
       description: '',
+      categoryTouched: false,
+    });
+    setWizardStep(0);
+    setWizardErrors({});
+    setIsModalOpen(true);
+  };
+
+  const handleOpenEdit = (entry: AccountingEntry) => {
+    if (!canWrite || entry.status !== 'Active') return;
+    const divId = resolveEntryDivision(entry);
+    const entryDate = (entry.date || '').slice(0, 10) || new Date().toISOString().slice(0, 10);
+    const entryCurr: 'KHR' | 'USD' = entry.currency === 'USD' ? 'USD' : 'KHR';
+    const entryCategory =
+      entry.category || categoryOptions[entry.type][0] || DEFAULT_CATEGORIES[entry.type][0];
+    const amountStr = String(entry.amount ?? '');
+    const actualCashStr =
+      entry.type === 'income' && entry.actual_cash_amount != null
+        ? String(entry.actual_cash_amount)
+        : '';
+    const qrVal = entry.type === 'income' ? Math.max(0, Math.round(Number(entry.qr_amount) || 0)) : 0;
+    const qrAmountStr =
+      entry.type === 'income' && (qrVal > 0 || entry.actual_cash_amount != null)
+        ? String(qrVal)
+        : '';
+    const description = entry.description || '';
+
+    setEditingEntry(entry);
+    setModalMode(entry.type);
+    setInitialDraftMeta({
+      date: entryDate,
+      type: entry.type,
+      division: divId,
+      category: entryCategory,
+      amountStr,
+      actualCashStr,
+      qrAmountStr,
+      currency: entryCurr,
+      description,
+    });
+    setEntryDraft({
+      type: entry.type,
+      division: divId,
+      date: entryDate,
+      category: entryCategory,
+      amountStr,
+      actualCashStr,
+      qrAmountStr,
+      currency: entryCurr,
+      description,
       categoryTouched: false,
     });
     setWizardStep(0);
@@ -500,33 +576,81 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
       );
     }
 
+    const isEditMode = Boolean(editingEntry);
     const choice = await confirm({
-      tone: entryDraft.type === 'income' ? 'success' : 'warning',
-      title:
-        entryDraft.type === 'income'
+      tone: isEditMode ? 'primary' : entryDraft.type === 'income' ? 'success' : 'warning',
+      title: isEditMode
+        ? `បញ្ជាក់ការកែប្រែកំណត់ត្រា (${editingEntry?.entry_id})`
+        : entryDraft.type === 'income'
           ? 'បញ្ជាក់ការរក្សាទុកចំណូលថ្មី'
           : 'បញ្ជាក់ការរក្សាទុកចំណាយថ្មី',
-      message: 'សូមពិនិត្យព័ត៌មានខាងក្រោមមុននឹងរក្សាទុកចូលបញ្ជីគណនេយ្យ៖',
+      message: isEditMode
+        ? 'សូមពិនិត្យព័ត៌មានដែលបានកែប្រែខាងក្រោមមុននឹងរក្សាទុក៖'
+        : 'សូមពិនិត្យព័ត៌មានខាងក្រោមមុននឹងរក្សាទុកចូលបញ្ជីគណនេយ្យ៖',
       details,
-      confirmText: 'បញ្ជាក់ការរក្សាទុក',
+      confirmText: isEditMode ? 'រក្សាទុកការកែប្រែ' : 'បញ្ជាក់ការរក្សាទុក',
       cancelText: 'ត្រឡប់កែប្រែ',
     });
     if (choice !== 'confirm') return false;
 
+    const cleanDate = entryDraft.date || initialDraftMeta.date;
+    const cleanCategory = entryDraft.category.trim() || divisionLabels[entryDraft.division];
+    const cleanDesc = entryDraft.description.trim();
+
+    if (editingEntry) {
+      const hasBreakdownInputs =
+        trimmedActualCashStr !== '' ||
+        trimmedQrStr !== '' ||
+        editingEntry.actual_cash_amount != null ||
+        Number(editingEntry.qr_amount) > 0;
+      const updates: AccountingEntryUpdate = {
+        division: entryDraft.division,
+        date: cleanDate,
+        category: cleanCategory,
+        amount: numericAmount,
+        actual_cash_amount:
+          entryDraft.type === 'income'
+            ? hasBreakdownInputs
+              ? numericActualCash
+              : null
+            : undefined,
+        qr_amount: entryDraft.type === 'income' ? numericQrAmountKhr : 0,
+        currency: entryDraft.currency,
+        description: cleanDesc,
+      };
+      if (onUpdateEntry) {
+        onUpdateEntry(editingEntry.id, updates);
+      } else {
+        store.updateAccounting(editingEntry.id, updates);
+      }
+
+      const updatedCode = editingEntry.entry_id;
+      setIsModalOpen(false);
+      setEditingEntry(null);
+      setWizardErrors({});
+      toast({
+        type: 'success',
+        title: `បានកែប្រែកំណត់ត្រា ${updatedCode} រួចរាល់`,
+        message: `${divisionLabels[entryDraft.division]} · ${amountDisplay} (${cleanDate})`,
+      });
+      return true;
+    }
+
     onAddEntry({
       type: entryDraft.type,
       division: entryDraft.division,
-      date: entryDraft.date || initialDraftMeta.date,
-      category: entryDraft.category.trim() || divisionLabels[entryDraft.division],
+      date: cleanDate,
+      category: cleanCategory,
       amount: numericAmount,
       actual_cash_amount: entryDraft.type === 'income' ? numericActualCash : undefined,
       qr_amount: entryDraft.type === 'income' ? numericQrAmountKhr : 0,
       currency: entryDraft.currency,
-      description: entryDraft.description.trim(),
+      description: cleanDesc,
       created_by: currentUser?.employee?.emp_id || 'SYSTEM',
     });
 
     setIsModalOpen(false);
+    setEditingEntry(null);
     setWizardErrors({});
     toast({
       type: 'success',
@@ -534,20 +658,24 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
         entryDraft.type === 'income'
           ? 'បានបន្ថែមចំណូលថ្មីរួចរាល់'
           : 'បានបន្ថែមចំណាយថ្មីរួចរាល់',
-      message: `${divisionLabels[entryDraft.division]} · ${amountDisplay} (${entryDraft.date})`,
+      message: `${divisionLabels[entryDraft.division]} · ${amountDisplay} (${cleanDate})`,
     });
     return true;
   }, [
     validateWizardUpTo,
+    editingEntry,
     entryDraft,
     numericAmount,
     previewAmountKhr,
     divisionLabels,
     initialDraftMeta.date,
+    trimmedActualCashStr,
+    trimmedQrStr,
     numericActualCash,
     numericQrAmountKhr,
     liveDraftVerification.label,
     confirm,
+    onUpdateEntry,
     onAddEntry,
     currentUser?.employee?.emp_id,
     toast,
@@ -559,14 +687,16 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
       const choice = await confirm({
         tone: 'warning',
         title: 'រក្សាទុកសិន ឬចង់បោះបង់?',
-        message:
-          'អ្នកបានបញ្ចូលទិន្នន័យរួចហើយនៅក្នុងទម្រង់នេះ។ ប្រសិនបើអ្នកបិទឥឡូវនេះ ទិន្នន័យដែលមិនទាន់រក្សាទុកនឹងត្រូវបាត់បង់។',
+        message: editingEntry
+          ? 'អ្នកបានកែប្រែទិន្នន័យនៅក្នុងទម្រង់នេះ។ ប្រសិនបើអ្នកបិទឥឡូវនេះ ការកែប្រែដែលមិនទាន់រក្សាទុកនឹងត្រូវបាត់បង់។'
+          : 'អ្នកបានបញ្ចូលទិន្នន័យរួចហើយនៅក្នុងទម្រង់នេះ។ ប្រសិនបើអ្នកបិទឥឡូវនេះ ទិន្នន័យដែលមិនទាន់រក្សាទុកនឹងត្រូវបាត់បង់។',
         confirmText: 'បោះបង់ និងបិទ',
         secondaryText: canQuickSave ? 'រក្សាទុកឥឡូវ' : undefined,
         cancelText: 'បន្តកែប្រែ',
       });
       if (choice === 'confirm') {
         setIsModalOpen(false);
+        setEditingEntry(null);
         setWizardErrors({});
       } else if (choice === 'secondary') {
         void handleSaveEntry();
@@ -576,16 +706,19 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
 
     const choice = await confirm({
       tone: 'primary',
-      title: 'បិទផ្ទាំងបន្ថែមទិន្នន័យ?',
-      message: 'តើអ្នកចង់បិទផ្ទាំងបញ្ចូលទិន្នន័យនេះមែនទេ?',
+      title: editingEntry ? 'បិទផ្ទាំងកែប្រែទិន្នន័យ?' : 'បិទផ្ទាំងបន្ថែមទិន្នន័យ?',
+      message: editingEntry
+        ? 'តើអ្នកចង់បិទផ្ទាំងកែប្រែទិន្នន័យនេះមែនទេ?'
+        : 'តើអ្នកចង់បិទផ្ទាំងបញ្ចូលទិន្នន័យនេះមែនទេ?',
       confirmText: 'បិទផ្ទាំង',
       cancelText: 'នៅបន្ត',
     });
     if (choice === 'confirm') {
       setIsModalOpen(false);
+      setEditingEntry(null);
       setWizardErrors({});
     }
-  }, [isFormDirty, hasValidAmount, isSelectedDivisionDuplicate, confirm, handleSaveEntry]);
+  }, [isFormDirty, hasValidAmount, isSelectedDivisionDuplicate, editingEntry, confirm, handleSaveEntry]);
 
   const handleWizardPrimarySubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -1039,11 +1172,13 @@ export const AccountingView: React.FC<AccountingViewProps> = ({
         onSetFromDateFilter={setFromDateFilter}
         onSetToDateFilter={setToDateFilter}
         onSetSearchQuery={setSearchQuery}
+        onEditEntry={handleOpenEdit}
         onVoidEntry={(e) => void handleVoidEntry(e)}
       />
 
       <AccountingEntryWizardModal
         isOpen={isModalOpen}
+        editingEntry={editingEntry}
         modalMode={modalMode}
         wizardStep={wizardStep}
         isLastStep={isLastStep}

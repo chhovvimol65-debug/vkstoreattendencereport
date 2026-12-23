@@ -3,6 +3,7 @@ import {
   AlertCircle,
   Calendar,
   CheckCircle2,
+  Pencil,
   Search,
   Trash2,
 } from 'lucide-react';
@@ -36,6 +37,7 @@ interface AccountingLedgerTableProps {
   onSetFromDateFilter: (val: string) => void;
   onSetToDateFilter: (val: string) => void;
   onSetSearchQuery: (val: string) => void;
+  onEditEntry: (entry: AccountingEntry) => void;
   onVoidEntry: (entry: AccountingEntry) => void;
 }
 
@@ -60,6 +62,7 @@ export const AccountingLedgerTable: React.FC<AccountingLedgerTableProps> = ({
   onSetFromDateFilter,
   onSetToDateFilter,
   onSetSearchQuery,
+  onEditEntry,
   onVoidEntry,
 }) => {
   return (
@@ -385,12 +388,21 @@ export const AccountingLedgerTable: React.FC<AccountingLedgerTableProps> = ({
                     </div>
 
                     {canWrite && e.status === 'Active' && (
-                      <div className="shrink-0">
+                      <div className="shrink-0 flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => onEditEntry(e)}
+                          className="min-h-[38px] min-w-[38px] p-2 rounded-lg text-slate-600 hover:text-indigo-700 hover:bg-indigo-50 flex items-center justify-center cursor-pointer transition-colors"
+                          title="កែប្រែកំណត់ត្រា (Edit)"
+                          aria-label={`កែប្រែ ${e.entry_id}`}
+                        >
+                          <Pencil className="w-4 h-4" />
+                        </button>
                         <button
                           type="button"
                           onClick={() => onVoidEntry(e)}
-                          className="min-h-[38px] min-w-[38px] p-2 rounded-lg text-slate-600 hover:text-rose-700 hover:bg-rose-50 flex items-center justify-center cursor-pointer"
-                          title="Void Entry"
+                          className="min-h-[38px] min-w-[38px] p-2 rounded-lg text-slate-600 hover:text-rose-700 hover:bg-rose-50 flex items-center justify-center cursor-pointer transition-colors"
+                          title="បោះបង់កំណត់ត្រា (Void)"
                           aria-label={`Void ${e.entry_id}`}
                         >
                           <Trash2 className="w-4 h-4" />
@@ -563,15 +575,26 @@ export const AccountingLedgerTable: React.FC<AccountingLedgerTableProps> = ({
                     {canWrite && (
                       <td className="py-3 px-2.5 lg:px-3 text-center whitespace-nowrap">
                         {e.status === 'Active' && (
-                          <button
-                            type="button"
-                            onClick={() => onVoidEntry(e)}
-                            className="min-h-[36px] min-w-[36px] p-1.5 rounded-lg text-slate-600 hover:text-rose-700 hover:bg-rose-50 inline-flex items-center justify-center cursor-pointer"
-                            title="Void Entry"
-                            aria-label={`Void ${e.entry_id}`}
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
+                          <div className="inline-flex items-center justify-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => onEditEntry(e)}
+                              className="min-h-[36px] min-w-[36px] p-1.5 rounded-lg text-slate-600 hover:text-indigo-700 hover:bg-indigo-50 inline-flex items-center justify-center cursor-pointer transition-colors"
+                              title="កែប្រែកំណត់ត្រា (Edit)"
+                              aria-label={`កែប្រែ ${e.entry_id}`}
+                            >
+                              <Pencil className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onVoidEntry(e)}
+                              className="min-h-[36px] min-w-[36px] p-1.5 rounded-lg text-slate-600 hover:text-rose-700 hover:bg-rose-50 inline-flex items-center justify-center cursor-pointer transition-colors"
+                              title="បោះបង់កំណត់ត្រា (Void)"
+                              aria-label={`Void ${e.entry_id}`}
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
                         )}
                       </td>
                     )}

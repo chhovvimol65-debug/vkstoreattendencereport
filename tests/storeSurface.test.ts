@@ -136,6 +136,7 @@ const EXPECTED_STORE_PROTOTYPE_METHODS = [
   'syncTodayAttendanceForEmployee',
   'toggleEmployeeDayOffOverride',
   'toggleEmployeeStatus',
+  'updateAccounting',
   'updateAccountingDivision',
   'updateDayOffPolicy',
   'updateDayOffSubmissionDraftDates',
@@ -261,6 +262,14 @@ test('MASTER_MIGRATION.sql and PATCH_MULTI_DEVICE_ADMIN.sql enforce Admin multi-
   assert.match(
     masterSql,
     /lower\(btrim\(coalesce\(role, 'staff'\)\)\) = 'admin'[\s\S]{0,200}មិនតម្រូវឱ្យស្កេនវត្តមាន/
+  );
+  assert.match(
+    masterSql,
+    /CREATE OR REPLACE VIEW public\.employees_public\s+WITH \(security_invoker = true\)/
+  );
+  assert.match(
+    masterSql,
+    /REVOKE ALL ON public\.employees_public FROM PUBLIC, anon, authenticated;/
   );
 });
 

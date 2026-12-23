@@ -924,9 +924,9 @@ BEGIN
 END;
 $$;
 
--- Redacted view (restricted from anon; app reads via `app_fetch_scoped_table`)
+-- Redacted view (invoker security enforced; server reads via service_role and app reads via `app_fetch_scoped_table`)
 CREATE OR REPLACE VIEW public.employees_public
-WITH (security_invoker = false) AS
+WITH (security_invoker = true) AS
 SELECT
   id,
   emp_id,
@@ -955,7 +955,7 @@ SELECT
   (bound_device_id IS NOT NULL AND btrim(bound_device_id) <> '') AS is_device_bound
 FROM public.employees;
 
-REVOKE ALL ON public.employees_public FROM anon, PUBLIC;
+REVOKE ALL ON public.employees_public FROM PUBLIC, anon, authenticated;
 
 CREATE OR REPLACE FUNCTION public.get_employees_public()
 RETURNS SETOF public.employees_public
@@ -3768,6 +3768,64 @@ BEGIN
         coalesce(p_payload->>'division', 'div1')
       );
     END;
+    RETURN jsonb_build_object('ok', true);
+  END IF;
+
+  IF p_action = 'update_income' THEN
+    v_inc := jsonb_populate_record(NULL::public.income, jsonb_build_object(
+      'date', nullif(btrim(p_payload->>'date'), '')
+    ));
+    UPDATE public.income
+    SET
+      date = coalesce(v_inc.date, date),
+      category = coalesce(nullif(btrim(p_payload->>'category'), ''), category),
+      amount = coalesce((p_payload->>'amount')::double precision, amount),
+      currency = coalesce(nullif(btrim(p_payload->>'currency'), ''), currency),
+      description = coalesce(p_payload->>'description', description),
+      division = coalesce(nullif(btrim(p_payload->>'division'), ''), division),
+      actual_cash_amount = CASE
+        WHEN p_payload ? 'actual_cash_amount' THEN
+          CASE
+            WHEN p_payload->'actual_cash_amount' = 'null'::jsonb THEN NULL
+            ELSE (p_payload->>'actual_cash_amount')::double precision
+          END
+        ELSE actual_cash_amount
+      END,
+      qr_amount = CASE
+        WHEN p_payload ? 'qr_amount' THEN coalesce((p_payload->>'qr_amount')::double precision, 0)
+        ELSE qr_amount
+      END
+    WHERE (
+      (nullif(v_entry_id, '') IS NOT NULL AND income_id = v_entry_id)
+      OR (nullif(v_row_id, '') IS NOT NULL AND id::text = v_row_id)
+    )
+      AND coalesce(status, 'Active') <> 'Void';
+    IF NOT FOUND THEN
+      RETURN jsonb_build_object('ok', false, 'message', 'រកមិនឃើញកំណត់ត្រាចំណូលដែលអាចកែប្រែបានទេ។');
+    END IF;
+    RETURN jsonb_build_object('ok', true);
+  END IF;
+
+  IF p_action = 'update_expense' THEN
+    v_exp := jsonb_populate_record(NULL::public.expense, jsonb_build_object(
+      'date', nullif(btrim(p_payload->>'date'), '')
+    ));
+    UPDATE public.expense
+    SET
+      date = coalesce(v_exp.date, date),
+      category = coalesce(nullif(btrim(p_payload->>'category'), ''), category),
+      amount = coalesce((p_payload->>'amount')::double precision, amount),
+      currency = coalesce(nullif(btrim(p_payload->>'currency'), ''), currency),
+      description = coalesce(p_payload->>'description', description),
+      division = coalesce(nullif(btrim(p_payload->>'division'), ''), division)
+    WHERE (
+      (nullif(v_entry_id, '') IS NOT NULL AND expense_id = v_entry_id)
+      OR (nullif(v_row_id, '') IS NOT NULL AND id::text = v_row_id)
+    )
+      AND coalesce(status, 'Active') <> 'Void';
+    IF NOT FOUND THEN
+      RETURN jsonb_build_object('ok', false, 'message', 'រកមិនឃើញកំណត់ត្រាចំណាយដែលអាចកែប្រែបានទេ។');
+    END IF;
     RETURN jsonb_build_object('ok', true);
   END IF;
 

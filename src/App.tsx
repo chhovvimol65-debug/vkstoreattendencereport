@@ -666,6 +666,7 @@ export default function App() {
               currentUser={currentUser}
               settings={settings}
               onAddEntry={(entry) => store.addAccounting(entry)}
+              onUpdateEntry={(id, updates) => store.updateAccounting(id, updates)}
               onVoidEntry={(id) => store.voidAccounting(id)}
               onUpdateEntryDivision={(id, division) =>
                 store.updateAccountingDivision(id, division)

@@ -1,6 +1,7 @@
 import type {
   AccountingDivisionId,
   AccountingEntry,
+  AccountingEntryUpdate,
   AttendanceRecord,
   AuditLogEntry,
   CompanyShiftConfig,
@@ -188,6 +189,7 @@ export interface StoreContext {
   getTodayAttendanceRecordsFor: (empId: string) => AttendanceRecord[];
   updateSettings: (updates: Partial<SystemSettings>) => SystemSettings;
   addAccounting: (entry: Omit<AccountingEntry, 'id' | 'entry_id' | 'status'>) => AccountingEntry;
+  updateAccounting: (id: string, updates: AccountingEntryUpdate) => AccountingEntry | undefined;
   applyLoanDeductionSettlement: (
     items: PayrollItem[],
     recorderId: string,
@@ -235,6 +237,7 @@ export interface StoreContext {
 export type {
   AccountingDivisionId,
   AccountingEntry,
+  AccountingEntryUpdate,
   AttendanceRecord,
   AuditLogEntry,
   CompanyShiftConfig,

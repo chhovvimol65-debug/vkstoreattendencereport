@@ -9,7 +9,7 @@ import {
   QrCode,
   X,
 } from 'lucide-react';
-import { AccountingDivisionId } from '../../../types';
+import { AccountingDivisionId, AccountingEntry } from '../../../types';
 import { formatMoney } from '../../../utils/helpers';
 import { IncomeVerificationResult } from '../../../services/accountingReport';
 import { FormFieldError, getInputValidationClass } from '../../ui/FeedbackSystem';
@@ -23,6 +23,7 @@ import {
 
 interface AccountingEntryWizardModalProps {
   isOpen: boolean;
+  editingEntry?: AccountingEntry | null;
   modalMode: 'income' | 'expense';
   wizardStep: number;
   isLastStep: boolean;
@@ -51,6 +52,7 @@ interface AccountingEntryWizardModalProps {
 
 export const AccountingEntryWizardModal: React.FC<AccountingEntryWizardModalProps> = ({
   isOpen,
+  editingEntry = null,
   modalMode,
   wizardStep,
   isLastStep,
@@ -93,9 +95,13 @@ export const AccountingEntryWizardModal: React.FC<AccountingEntryWizardModalProp
         <div className="shrink-0 flex items-center justify-between gap-3 border-b border-slate-200 px-4 sm:px-6 pt-[max(0.75rem,env(safe-area-inset-top))] md:pt-5 pb-3.5 bg-white">
           <div className="min-w-0">
             <h3 id="wizard-modal-title" className="font-bold text-slate-900 text-lg sm:text-xl truncate">
-              {entryDraft.type === 'income'
-                ? 'បន្ថែមចំណូលថ្មី (Add Income)'
-                : 'បន្ថែមចំណាយថ្មី (Add Expense)'}
+              {editingEntry
+                ? entryDraft.type === 'income'
+                  ? `កែប្រែចំណូល · ${editingEntry.entry_id}`
+                  : `កែប្រែចំណាយ · ${editingEntry.entry_id}`
+                : entryDraft.type === 'income'
+                  ? 'បន្ថែមចំណូលថ្មី (Add Income)'
+                  : 'បន្ថែមចំណាយថ្មី (Add Expense)'}
             </h3>
             <p className="text-[13.5px] text-slate-600 mt-0.5">
               ជំហានទី {wizardStep + 1} នៃ {WIZARD_STEPS.length} —{' '}
@@ -181,6 +187,7 @@ export const AccountingEntryWizardModal: React.FC<AccountingEntryWizardModalProp
                       <select
                         id="wizard-type-select"
                         value="income"
+                        disabled={Boolean(editingEntry)}
                         onChange={() => {
                           const nextCat =
                             categoryOptions.income[0] || DEFAULT_CATEGORIES.income[0];
@@ -190,7 +197,7 @@ export const AccountingEntryWizardModal: React.FC<AccountingEntryWizardModalProp
                             categoryTouched: false,
                           });
                         }}
-                        className="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-emerald-200 bg-emerald-50/40 text-sm font-bold text-emerald-800 focus:outline-none focus:border-emerald-500 cursor-pointer"
+                        className="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-emerald-200 bg-emerald-50/40 text-sm font-bold text-emerald-800 focus:outline-none focus:border-emerald-500 cursor-pointer disabled:opacity-80 disabled:cursor-not-allowed"
                       >
                         <option value="income">ចំណូល</option>
                       </select>
@@ -198,6 +205,7 @@ export const AccountingEntryWizardModal: React.FC<AccountingEntryWizardModalProp
                       <select
                         id="wizard-type-select"
                         value="expense"
+                        disabled={Boolean(editingEntry)}
                         onChange={() => {
                           const nextCat =
                             categoryOptions.expense[0] || DEFAULT_CATEGORIES.expense[0];
@@ -207,10 +215,15 @@ export const AccountingEntryWizardModal: React.FC<AccountingEntryWizardModalProp
                             categoryTouched: false,
                           });
                         }}
-                        className="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-rose-200 bg-rose-50/40 text-sm font-bold text-rose-800 focus:outline-none focus:border-rose-500 cursor-pointer"
+                        className="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-rose-200 bg-rose-50/40 text-sm font-bold text-rose-800 focus:outline-none focus:border-rose-500 cursor-pointer disabled:opacity-80 disabled:cursor-not-allowed"
                       >
                         <option value="expense">ចំណាយ</option>
                       </select>
+                    )}
+                    {editingEntry && (
+                      <p className="text-[11.5px] text-slate-500 mt-1">
+                        ប្រភេទប្រតិបត្តិការមិនអាចប្តូរពេលកែប្រែបានទេ
+                      </p>
                     )}
                   </div>
 
@@ -751,7 +764,7 @@ export const AccountingEntryWizardModal: React.FC<AccountingEntryWizardModalProp
               {isLastStep ? (
                 <>
                   <Check className="w-4 h-4 shrink-0" />
-                  <span>រក្សាទុក (Save)</span>
+                  <span>{editingEntry ? 'រក្សាទុកការកែប្រែ' : 'រក្សាទុក (Save)'}</span>
                 </>
               ) : (
                 <>

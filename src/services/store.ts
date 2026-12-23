@@ -1,6 +1,7 @@
 import type {
   AccountingDivisionId,
   AccountingEntry,
+  AccountingEntryUpdate,
   AttendanceRecord,
   CompanyShiftConfig,
   CurrentUser,
@@ -94,6 +95,7 @@ class AppStore {
       getTodayAttendanceRecordsFor: (id) => this.getTodayAttendanceRecordsFor(id),
       updateSettings: (u) => this.updateSettings(u),
       addAccounting: (e) => this.addAccounting(e),
+      updateAccounting: (id, u) => this.updateAccounting(id, u),
       applyLoanDeductionSettlement: (i, r, dt) => this.applyLoanDeductionSettlement(i, r, dt),
       persistLoanSettlementToSupabase: (s) => this.persistLoanSettlementToSupabase(s),
       sendDailyAttendanceReportNow: (o) => this.sendDailyAttendanceReportNow(o),
@@ -314,6 +316,9 @@ class AppStore {
   public getAccounting() { return accountingDomain.getAccounting(this.ctx); }
   public addAccounting(entry: Omit<AccountingEntry, 'id' | 'entry_id' | 'status'>) {
     return accountingDomain.addAccounting(this.ctx, entry);
+  }
+  public updateAccounting(id: string, updates: AccountingEntryUpdate) {
+    return accountingDomain.updateAccounting(this.ctx, id, updates);
   }
   public updateAccountingDivision(id: string, division: AccountingDivisionId) {
     accountingDomain.updateAccountingDivision(this.ctx, id, division);

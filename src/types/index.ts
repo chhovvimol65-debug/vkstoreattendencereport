@@ -293,6 +293,17 @@ export interface AccountingEntry {
   status: 'Active' | 'Void';
 }
 
+export interface AccountingEntryUpdate {
+  division?: AccountingDivisionId;
+  date?: string;
+  category?: string;
+  amount?: number;
+  actual_cash_amount?: number | null;
+  qr_amount?: number;
+  currency?: 'KHR' | 'USD';
+  description?: string;
+}
+
 export type DayOffWeekday = 0 | 1 | 2 | 3 | 4 | 5 | 6;
 
 export interface DayOffOverride {
