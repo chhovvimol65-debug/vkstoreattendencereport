@@ -218,37 +218,49 @@ test('multi-device Admin policy allows Admin on any device and blocks non-Admin 
   );
 });
 
-test('MASTER_MIGRATION.sql enforces Admin multi-device session RPCs and Admin no-scan guard', async () => {
+test('MASTER_MIGRATION.sql and PATCH_MULTI_DEVICE_ADMIN.sql enforce Admin multi-device session RPCs, audit log order, and Admin no-scan guard', async () => {
   const { readFileSync } = await import('node:fs');
-  const sql = readFileSync('supabase/MASTER_MIGRATION.sql', 'utf8');
+  const masterSql = readFileSync('supabase/MASTER_MIGRATION.sql', 'utf8');
+  const patchSql = readFileSync('supabase/PATCH_MULTI_DEVICE_ADMIN.sql', 'utf8');
 
-  assert.match(sql, /ADD COLUMN IF NOT EXISTS device_label text;/);
-  assert.match(sql, /CREATE OR REPLACE FUNCTION public\.app_list_own_sessions\(/);
-  assert.match(sql, /CREATE OR REPLACE FUNCTION public\.app_revoke_own_session_by_id\(/);
-  assert.match(sql, /CREATE OR REPLACE FUNCTION public\.app_revoke_other_own_sessions\(/);
+  for (const sql of [masterSql, patchSql]) {
+    assert.match(sql, /ADD COLUMN IF NOT EXISTS device_label text;/);
+    assert.match(sql, /CREATE OR REPLACE FUNCTION public\.app_list_own_sessions\(/);
+    assert.match(sql, /CREATE OR REPLACE FUNCTION public\.app_revoke_own_session_by_id\(/);
+    assert.match(sql, /CREATE OR REPLACE FUNCTION public\.app_revoke_other_own_sessions\(/);
+    assert.match(
+      sql,
+      /public\.issue_app_session\(v_emp\.emp_id, v_clean_device_id, p_device_label\)/
+    );
+    assert.match(
+      sql,
+      /lower\(btrim\(coalesce\(v_emp\.role, 'staff'\)\)\) <> 'admin'/
+    );
+    assert.match(
+      sql,
+      /_insert_server_audit_log\(\s*v_emp\.emp_id,\s*v_emp\.name,\s*coalesce\(nullif\(btrim\(v_emp\.role\), ''\), 'Admin'\),\s*'REVOKE_DEVICE_SESSION'/
+    );
+    assert.match(
+      sql,
+      /REVOKE ALL ON FUNCTION public\.issue_app_session\(text, text, text\) FROM PUBLIC, anon, authenticated;/
+    );
+    assert.match(
+      sql,
+      /GRANT EXECUTE ON FUNCTION public\.app_list_own_sessions\(text, text\) TO anon, authenticated;/
+    );
+    assert.match(
+      sql,
+      /GRANT EXECUTE ON FUNCTION public\.app_revoke_own_session_by_id\(text, text, uuid\) TO anon, authenticated;/
+    );
+    assert.match(
+      sql,
+      /GRANT EXECUTE ON FUNCTION public\.app_revoke_other_own_sessions\(text, text\) TO anon, authenticated;/
+    );
+  }
+
   assert.match(
-    sql,
-    /public\.issue_app_session\(v_emp\.emp_id, v_clean_device_id, p_device_label\)/
-  );
-  assert.match(
-    sql,
-    /REVOKE ALL ON FUNCTION public\.issue_app_session\(text, text, text\) FROM PUBLIC, anon, authenticated;/
-  );
-  assert.match(
-    sql,
-    /GRANT EXECUTE ON FUNCTION public\.app_list_own_sessions\(text, text\) TO anon, authenticated;/
-  );
-  assert.match(
-    sql,
-    /GRANT EXECUTE ON FUNCTION public\.app_revoke_own_session_by_id\(text, text, uuid\) TO anon, authenticated;/
-  );
-  assert.match(
-    sql,
-    /GRANT EXECUTE ON FUNCTION public\.app_revoke_other_own_sessions\(text, text\) TO anon, authenticated;/
-  );
-  assert.match(
-    sql,
-    /lower\(coalesce\(role, 'staff'\)\) = 'admin'[\s\S]{0,200}មិនតម្រូវឱ្យស្កេនវត្តមាន/
+    masterSql,
+    /lower\(btrim\(coalesce\(role, 'staff'\)\)\) = 'admin'[\s\S]{0,200}មិនតម្រូវឱ្យស្កេនវត្តមាន/
   );
 });
 

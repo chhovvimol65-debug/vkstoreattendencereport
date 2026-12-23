@@ -181,7 +181,7 @@ export function logout(ctx: StoreContext): void {
 }
 
 export function validateDeviceForEmployee(ctx: StoreContext, emp: Employee): void {
-  if ((emp.role || '').toLowerCase() === 'admin') {
+  if ((emp.role || '').trim().toLowerCase() === 'admin') {
     return;
   }
 

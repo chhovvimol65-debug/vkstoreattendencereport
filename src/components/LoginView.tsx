@@ -463,7 +463,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
             <p className="text-[13px] text-slate-700 mt-2 leading-relaxed">
               {setupMode
                 ? 'គណនី Admin នេះនឹងត្រូវរក្សាទុកចូលតារាង employees ក្នុង Supabase ដោយផ្ទាល់។'
-                : 'ផ្ទៀងផ្ទាត់ផ្ទាល់ជាមួយ Supabase Database។ គណនីនីមួយៗត្រូវបានចងភ្ជាប់តែជាមួយឧបករណ៍ផ្ទាល់ខ្លួនមួយគ្រឿងប៉ុណ្ណោះ។'}
+                : 'ផ្ទៀងផ្ទាត់ផ្ទាល់ជាមួយ Supabase Database។ បុគ្គលិកនីមួយៗប្រើបានតែ ១ ឧបករណ៍ប៉ុណ្ណោះ (លើកលែង Admin អាចចូលប្រើច្រើនឧបករណ៍)។'}
             </p>
           </div>
 

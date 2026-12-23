@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import path from 'node:path';
 import { createCanvas, GlobalFonts } from '@napi-rs/canvas';
+import { resolveFontCandidates } from '../src/server/backend.ts';
 import {
   buildAccountingReportForMonth,
   buildHistoricalMonthBuckets,
@@ -284,10 +286,12 @@ test('dailyReport builds Telegram HTML summary and escapes untrusted store/emplo
   assert.ok(!msg.includes('<Main>'));
 });
 
-test('dailyReportPdf renders multi-page PDF via @napi-rs/canvas when Noto Khmer fonts exist', async (t) => {
-  const regularFontPath = '/usr/share/fonts/truetype/noto/NotoSansKhmer-Regular.ttf';
-  if (!fs.existsSync(regularFontPath)) {
-    t.skip('NotoSansKhmer-Regular.ttf is not installed in this test environment');
+test('dailyReportPdf renders multi-page PDF via @napi-rs/canvas using bundled Noto Khmer fonts', async (t) => {
+  const regularFontPath = resolveFontCandidates('NotoSansKhmer-Regular.ttf').find((p) =>
+    fs.existsSync(p)
+  );
+  if (!regularFontPath) {
+    t.skip('NotoSansKhmer-Regular.ttf is not present in bundle or system fonts');
     return;
   }
   GlobalFonts.registerFromPath(regularFontPath, 'Noto Sans Khmer');
@@ -322,4 +326,33 @@ test('dailyReportPdf renders multi-page PDF via @napi-rs/canvas when Noto Khmer 
   assert.ok(rendered.pageDataUrls.length >= 1);
   const pdfBuf = new Uint8Array(rendered.pdf.output('arraybuffer'));
   assert.ok(pdfBuf.byteLength > 1000);
+});
+
+test('Vercel serverless configuration bundles Khmer Noto fonts and sets 60s maxDuration without Hobby-incompatible crons', () => {
+  const rootDir = process.cwd();
+  const requiredFonts = [
+    'NotoSansKhmer-Regular.ttf',
+    'NotoSansKhmer-Bold.ttf',
+    'NotoSerifKhmer-Regular.ttf',
+    'NotoSerifKhmer-Bold.ttf',
+  ];
+
+  for (const fontFile of requiredFonts) {
+    const bundledPath = path.resolve(rootDir, 'assets/fonts', fontFile);
+    assert.ok(fs.existsSync(bundledPath), `Missing bundled Khmer font: ${bundledPath}`);
+    assert.equal(resolveFontCandidates(fontFile)[0], bundledPath);
+  }
+
+  const vercelConfig = JSON.parse(
+    fs.readFileSync(path.resolve(rootDir, 'vercel.json'), 'utf8')
+  ) as {
+    functions?: Record<string, { maxDuration?: number; includeFiles?: string }>;
+    crons?: unknown;
+    rewrites?: Array<{ source: string; destination: string }>;
+  };
+
+  assert.equal(vercelConfig.functions?.['api/**/*.ts']?.maxDuration, 60);
+  assert.equal(vercelConfig.functions?.['api/**/*.ts']?.includeFiles, 'assets/fonts/**');
+  assert.equal(vercelConfig.crons, undefined);
+  assert.ok(vercelConfig.rewrites?.some((r) => r.destination === '/index.html'));
 });

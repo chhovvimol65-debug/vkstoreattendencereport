@@ -83,9 +83,12 @@ export function parseRpcActionResponse(data: unknown): RpcActionResponse | null 
 }
 
 export function asUserRole(val: unknown, fallback: UserRole): UserRole {
-  return val === 'Admin' || val === 'Manager' || val === 'Finance' || val === 'Staff'
-    ? val
-    : fallback;
+  const normalized = String(val ?? '').trim().toLowerCase();
+  if (normalized === 'admin') return 'Admin';
+  if (normalized === 'manager') return 'Manager';
+  if (normalized === 'finance') return 'Finance';
+  if (normalized === 'staff') return 'Staff';
+  return fallback;
 }
 
 export function asGender(val: unknown, fallback: Employee['gender']): Employee['gender'] {

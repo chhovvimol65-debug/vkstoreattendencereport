@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import path from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { getSafeSupabaseClientArgs } from '../config/supabaseEnv.ts';
@@ -61,12 +62,19 @@ export interface ServerResponseLike extends ServerResponse {
 export const MISSING_SERVICE_ROLE_MSG =
   'មិនទាន់បានកំណត់ SUPABASE_SERVICE_ROLE_KEY នៅក្នុង Server Environment Variables ទេ — សូមចូលទៅ Vercel → Project Settings → Environment Variables បន្ថែម SUPABASE_SERVICE_ROLE_KEY (យកពី Supabase → Project Settings → API → service_role) រួចចុច Redeploy។';
 
-const FONT_REGISTRATIONS: Array<[string, string]> = [
-  ['/usr/share/fonts/truetype/noto/NotoSansKhmer-Regular.ttf', 'Noto Sans Khmer'],
-  ['/usr/share/fonts/truetype/noto/NotoSansKhmer-Bold.ttf', 'Noto Sans Khmer'],
-  ['/usr/share/fonts/truetype/noto/NotoSerifKhmer-Regular.ttf', 'Noto Serif Khmer'],
-  ['/usr/share/fonts/truetype/noto/NotoSerifKhmer-Bold.ttf', 'Noto Serif Khmer'],
+const FONT_FILES: Array<[string, string]> = [
+  ['NotoSansKhmer-Regular.ttf', 'Noto Sans Khmer'],
+  ['NotoSansKhmer-Bold.ttf', 'Noto Sans Khmer'],
+  ['NotoSerifKhmer-Regular.ttf', 'Noto Serif Khmer'],
+  ['NotoSerifKhmer-Bold.ttf', 'Noto Serif Khmer'],
 ];
+
+export function resolveFontCandidates(fileName: string): string[] {
+  return [
+    path.resolve(process.cwd(), 'assets/fonts', fileName),
+    `/usr/share/fonts/truetype/noto/${fileName}`,
+  ];
+}
 
 let fontsRegistered = false;
 let schedulerInFlightDate: string | null = null;
@@ -484,6 +492,22 @@ export async function verifyServerActor(
   };
 }
 
+export function normalizeServerEmployeeRole(raw: unknown): Employee['role'] {
+  const rawRole = String(raw || 'Staff').trim().toLowerCase();
+  if (rawRole === 'admin') return 'Admin';
+  if (rawRole === 'manager') return 'Manager';
+  if (rawRole === 'finance') return 'Finance';
+  return 'Staff';
+}
+
+export function normalizeServerAttendanceStatus(raw: unknown): AttendanceRecord['status'] {
+  const rawStatus = String(raw || 'Present').trim().toLowerCase();
+  if (rawStatus === 'late') return 'Late';
+  if (rawStatus === 'half day' || rawStatus === 'half_day') return 'Half Day';
+  if (rawStatus === 'on leave' || rawStatus === 'on_leave') return 'On Leave';
+  return 'Present';
+}
+
 export async function fetchLiveAttendanceSnapshot(
   supabase: SupabaseClient,
   targetDate: string,
@@ -534,7 +558,7 @@ export async function fetchLiveAttendanceSnapshot(
           gender: (e.gender as Employee['gender']) || 'Male',
           department: String(e.department || 'ទូទៅ'),
           position: String(e.position || ''),
-          role: (e.role as Employee['role']) || 'Staff',
+          role: normalizeServerEmployeeRole(e.role),
           base_salary: Number(e.base_salary) || 0,
           salary_type: e.salary_type === 'USD' ? 'USD' : 'KHR',
           status,
@@ -550,7 +574,6 @@ export async function fetchLiveAttendanceSnapshot(
   const attendance: AttendanceRecord[] = Array.isArray(attRes.data)
     ? attRes.data.map((a: Record<string, unknown>) => {
         const empCode = String(a.emp_id || a.employee_id || '');
-        const rawStatus = String(a.status || 'Present').toLowerCase();
         const logId = String(a.log_id || a.id || '');
         const rawShift = a.shift_id || shiftTagsMap[logId];
         const resolvedShiftId: ShiftId | undefined = normalizeShiftId(rawShift) ?? undefined;
@@ -572,7 +595,7 @@ export async function fetchLiveAttendanceSnapshot(
           check_out: (a.check_out || a.check_out_time || null) as string | null,
           work_hours: a.work_hours != null ? Number(a.work_hours) : null,
           distance_meters: a.distance_meters != null ? Number(a.distance_meters) : null,
-          status: rawStatus === 'late' ? 'Late' : 'Present',
+          status: normalizeServerAttendanceStatus(a.status),
           shift_id: resolvedShiftId,
           shift_label: resolvedShiftLabel,
           scheduled_start: typeof a.scheduled_start === 'string' ? a.scheduled_start : null,
@@ -743,11 +766,14 @@ async function createNodeCanvasSurfaceFactory(): Promise<CanvasSurfaceFactory> {
   const { createCanvas, GlobalFonts } = await import('@napi-rs/canvas');
   if (!fontsRegistered) {
     fontsRegistered = true;
-    for (const [fontPath, family] of FONT_REGISTRATIONS) {
+    for (const [fileName, family] of FONT_FILES) {
+      const fontPath = resolveFontCandidates(fileName).find((candidate) => fs.existsSync(candidate));
+      if (!fontPath) {
+        console.warn(`[Fonts] Could not find bundled or system font: ${fileName}`);
+        continue;
+      }
       try {
-        if (fs.existsSync(fontPath)) {
-          GlobalFonts.registerFromPath(fontPath, family);
-        }
+        GlobalFonts.registerFromPath(fontPath, family);
       } catch (err) {
         console.warn(`[Fonts] Could not register ${fontPath}:`, err);
       }

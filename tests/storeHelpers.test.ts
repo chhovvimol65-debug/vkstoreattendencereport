@@ -68,7 +68,11 @@ test('store string and enum coercion helpers handle normal and edge inputs', () 
   assert.equal(asNullableStr(undefined, 'def'), 'def');
 
   assert.equal(asUserRole('Admin', 'Staff'), 'Admin');
+  assert.equal(asUserRole(' admin ', 'Staff'), 'Admin');
+  assert.equal(asUserRole('MANAGER', 'Staff'), 'Manager');
   assert.equal(asUserRole('Finance', 'Staff'), 'Finance');
+  assert.equal(asUserRole(' finance ', 'Staff'), 'Finance');
+  assert.equal(asUserRole('staff', 'Admin'), 'Staff');
   assert.equal(asUserRole('Unknown', 'Staff'), 'Staff');
   assert.equal(asUserRole(null, 'Manager'), 'Manager');
 

@@ -733,7 +733,7 @@ BEGIN
     AND s.expires_at > now()
     AND lower(coalesce(e.status, '')) = 'active'
     AND (
-      lower(coalesce(e.role, 'staff')) = 'admin'
+      lower(btrim(coalesce(e.role, 'staff'))) = 'admin'
       OR (coalesce(e.bound_device_id, '') <> '' AND s.device_id = e.bound_device_id)
     )
   LIMIT 1;
@@ -814,7 +814,7 @@ BEGIN
     AND s.expires_at > now()
     AND lower(coalesce(e.status, '')) = 'active'
     AND (
-      lower(coalesce(e.role, 'staff')) = 'admin'
+      lower(btrim(coalesce(e.role, 'staff'))) = 'admin'
       OR (coalesce(e.bound_device_id, '') <> '' AND s.device_id = e.bound_device_id)
     )
   LIMIT 1;
@@ -847,12 +847,12 @@ BEGIN
 
   PERFORM public._insert_server_audit_log(
     v_emp.emp_id,
+    v_emp.name,
+    coalesce(nullif(btrim(v_emp.role), ''), 'Admin'),
     'REVOKE_DEVICE_SESSION',
     v_emp.emp_id,
-    format('បានបិទសម័យប្រើប្រាស់លើឧបករណ៍: %s', coalesce(nullif(btrim(v_target.device_label), ''), 'ឧបករណ៍មិនស្គាល់')),
     'OK',
-    coalesce(v_emp.role, 'Admin'),
-    v_emp.name
+    format('បានបិទសម័យប្រើប្រាស់លើឧបករណ៍: %s', coalesce(nullif(btrim(v_target.device_label), ''), 'ឧបករណ៍មិនស្គាល់'))
   );
 
   RETURN jsonb_build_object('ok', true);
@@ -891,7 +891,7 @@ BEGIN
     AND s.expires_at > now()
     AND lower(coalesce(e.status, '')) = 'active'
     AND (
-      lower(coalesce(e.role, 'staff')) = 'admin'
+      lower(btrim(coalesce(e.role, 'staff'))) = 'admin'
       OR (coalesce(e.bound_device_id, '') <> '' AND s.device_id = e.bound_device_id)
     )
   LIMIT 1;
@@ -911,12 +911,12 @@ BEGIN
   IF v_revoked_count > 0 THEN
     PERFORM public._insert_server_audit_log(
       v_emp.emp_id,
+      v_emp.name,
+      coalesce(nullif(btrim(v_emp.role), ''), 'Admin'),
       'REVOKE_OTHER_DEVICE_SESSIONS',
       v_emp.emp_id,
-      format('បានបិទសម័យប្រើប្រាស់ឧបករណ៍ផ្សេងៗទាំងអស់ (%s ឧបករណ៍)', v_revoked_count),
       'OK',
-      coalesce(v_emp.role, 'Admin'),
-      v_emp.name
+      format('បានបិទសម័យប្រើប្រាស់ឧបករណ៍ផ្សេងៗទាំងអស់ (%s ឧបករណ៍)', v_revoked_count)
     );
   END IF;
 
@@ -1089,9 +1089,9 @@ BEGIN
       AND s.revoked_at IS NULL
       AND s.expires_at > now()
       AND lower(coalesce(e.status, '')) = 'active'
-      AND lower(coalesce(e.role, 'staff')) = ANY(p_allowed_roles)
+      AND lower(btrim(coalesce(e.role, 'staff'))) = ANY(p_allowed_roles)
       AND (
-        lower(coalesce(e.role, 'staff')) = 'admin'
+        lower(btrim(coalesce(e.role, 'staff'))) = 'admin'
         OR (coalesce(e.bound_device_id, '') <> '' AND s.device_id = e.bound_device_id)
       )
   ) INTO v_ok;
@@ -1140,7 +1140,7 @@ BEGIN
     AND s.expires_at > now()
     AND lower(coalesce(e.status, '')) = 'active'
     AND (
-      lower(coalesce(e.role, 'staff')) = 'admin'
+      lower(btrim(coalesce(e.role, 'staff'))) = 'admin'
       OR (coalesce(e.bound_device_id, '') <> '' AND s.device_id = e.bound_device_id)
     )
   LIMIT 1;
@@ -1150,7 +1150,7 @@ BEGIN
   END IF;
 
   PERFORM public._touch_app_session(v_emp.emp_id, v_token_hash);
-  v_role := lower(coalesce(v_emp.role, 'staff'));
+  v_role := lower(btrim(coalesce(v_emp.role, 'staff')));
 
   IF v_role = 'admin' THEN
     RETURN true;
@@ -1222,7 +1222,7 @@ BEGIN
     AND s.expires_at > now()
     AND lower(coalesce(e.status, '')) = 'active'
     AND (
-      lower(coalesce(e.role, 'staff')) = 'admin'
+      lower(btrim(coalesce(e.role, 'staff'))) = 'admin'
       OR (coalesce(e.bound_device_id, '') <> '' AND s.device_id = e.bound_device_id)
     )
   LIMIT 1;
@@ -1236,7 +1236,7 @@ BEGIN
   END IF;
 
   PERFORM public._touch_app_session(v_emp.emp_id, v_token_hash);
-  v_role_lower := lower(coalesce(v_emp.role, 'staff'));
+  v_role_lower := lower(btrim(coalesce(v_emp.role, 'staff')));
 
   IF p_allowed_roles IS NOT NULL AND array_length(p_allowed_roles, 1) > 0 THEN
     v_permitted := public.app_actor_has_permission(
@@ -1582,7 +1582,7 @@ BEGIN
     );
   END IF;
 
-  IF lower(coalesce(v_emp.role, 'staff')) <> 'admin'
+  IF lower(btrim(coalesce(v_emp.role, 'staff'))) <> 'admin'
     AND coalesce(v_emp.bound_device_id, '') <> ''
     AND v_emp.bound_device_id <> v_clean_device_id THEN
     RETURN jsonb_build_object(
@@ -1593,11 +1593,11 @@ BEGIN
     );
   END IF;
 
-  IF lower(coalesce(v_emp.role, 'staff')) <> 'admin' THEN
+  IF lower(btrim(coalesce(v_emp.role, 'staff'))) <> 'admin' THEN
     SELECT * INTO v_other_emp
     FROM public.employees
     WHERE emp_id <> v_emp.emp_id
-      AND lower(coalesce(role, 'staff')) <> 'admin'
+      AND lower(btrim(coalesce(role, 'staff'))) <> 'admin'
       AND bound_device_id = v_clean_device_id
     LIMIT 1;
 
@@ -2038,7 +2038,7 @@ BEGIN
     RETURN jsonb_build_object('ok', false, 'message', 'អ្នកមិនមានសិទ្ធិគ្រប់គ្រងព័ត៌មានបុគ្គលិកទេ។');
   END IF;
 
-  IF lower(coalesce(v_actor.role, '')) <> 'admin' AND lower(coalesce(p_role, 'staff')) IN ('admin', 'manager') THEN
+  IF lower(btrim(coalesce(v_actor.role, ''))) <> 'admin' AND lower(btrim(coalesce(p_role, 'staff'))) IN ('admin', 'manager') THEN
     RETURN jsonb_build_object('ok', false, 'message', 'មានតែ Admin ប៉ុណ្ណោះដែលមានសិទ្ធិកំណត់តួនាទី Admin ឬ Manager។');
   END IF;
 
@@ -2066,7 +2066,7 @@ BEGIN
       RETURN jsonb_build_object('ok', false, 'message', 'រកមិនឃើញបុគ្គលិកនេះក្នុង Supabase ទេ។');
     END IF;
 
-    IF lower(coalesce(v_actor.role, '')) <> 'admin' AND lower(coalesce(v_existing.role, '')) IN ('admin', 'manager') THEN
+    IF lower(btrim(coalesce(v_actor.role, ''))) <> 'admin' AND lower(btrim(coalesce(v_existing.role, ''))) IN ('admin', 'manager') THEN
       RETURN jsonb_build_object('ok', false, 'message', 'មានតែ Admin ប៉ុណ្ណោះដែលមានសិទ្ធិកែប្រែគណនី Admin ឬ Manager។');
     END IF;
 
@@ -2431,7 +2431,7 @@ BEGIN
           verification_method, shift_id, shift_label,
           scheduled_start, scheduled_end, late_minutes, early_leave_minutes
         FROM public.attendance
-        WHERE (v_all OR emp_id = p_actor_emp_id)
+        WHERE (v_all OR emp_id = btrim(p_actor_emp_id))
           AND (nullif(btrim(p_filter_id), '') IS NULL OR emp_id = p_filter_id)
         ORDER BY date DESC
         LIMIT v_limit
@@ -2446,7 +2446,7 @@ BEGIN
           verification_method, shift_id, shift_label,
           scheduled_start, scheduled_end, late_minutes, early_leave_minutes
         FROM public.attendance
-        WHERE (v_all OR emp_id = p_actor_emp_id)
+        WHERE (v_all OR emp_id = btrim(p_actor_emp_id))
           AND (nullif(btrim(p_from_date), '') IS NULL OR date::text >= left(btrim(p_from_date), 10))
           AND (nullif(btrim(p_to_date), '') IS NULL OR date::text <= left(btrim(p_to_date), 10))
           AND (nullif(btrim(p_filter_id), '') IS NULL OR emp_id = p_filter_id)
@@ -2467,7 +2467,7 @@ BEGIN
       SELECT log_id, emp_id, check_in_photo, check_out_photo
       FROM public.attendance
       WHERE log_id = p_filter_id
-        AND (v_all OR emp_id = p_actor_emp_id)
+        AND (v_all OR emp_id = btrim(p_actor_emp_id))
       LIMIT 1
     ) t;
     RETURN jsonb_build_object('ok', true, 'rows', v_rows);
@@ -2483,7 +2483,7 @@ BEGIN
     SELECT coalesce(jsonb_agg(to_jsonb(t)), '[]'::jsonb) INTO v_rows
     FROM (
       SELECT * FROM public.leave_requests
-      WHERE (v_all OR emp_id = p_actor_emp_id)
+      WHERE (v_all OR emp_id = btrim(p_actor_emp_id))
       ORDER BY created_at DESC
       LIMIT v_limit
     ) t;
@@ -2497,7 +2497,7 @@ BEGIN
     SELECT coalesce(jsonb_agg(to_jsonb(t)), '[]'::jsonb) INTO v_rows
     FROM (
       SELECT * FROM public.payroll
-      WHERE (v_all OR emp_id = p_actor_emp_id)
+      WHERE (v_all OR emp_id = btrim(p_actor_emp_id))
       ORDER BY month_year DESC
       LIMIT v_limit
     ) t;
@@ -2511,7 +2511,7 @@ BEGIN
     SELECT coalesce(jsonb_agg(to_jsonb(t)), '[]'::jsonb) INTO v_rows
     FROM (
       SELECT * FROM public.payroll_history
-      WHERE (v_all OR emp_id = p_actor_emp_id)
+      WHERE (v_all OR emp_id = btrim(p_actor_emp_id))
       ORDER BY finalized_date DESC
       LIMIT v_limit
     ) t;
@@ -2543,7 +2543,7 @@ BEGIN
     SELECT coalesce(jsonb_agg(to_jsonb(t)), '[]'::jsonb) INTO v_rows
     FROM (
       SELECT * FROM public.employee_loans
-      WHERE (v_all OR emp_id = p_actor_emp_id)
+      WHERE (v_all OR emp_id = btrim(p_actor_emp_id))
       ORDER BY created_at DESC
       LIMIT v_limit
     ) t;
@@ -2560,7 +2560,7 @@ BEGIN
     SELECT coalesce(jsonb_agg(to_jsonb(t)), '[]'::jsonb) INTO v_rows
     FROM (
       SELECT * FROM public.loan_repayments
-      WHERE (v_all OR emp_id = p_actor_emp_id)
+      WHERE (v_all OR emp_id = btrim(p_actor_emp_id))
       ORDER BY recorded_at DESC
       LIMIT v_limit
     ) t;
@@ -2751,7 +2751,7 @@ BEGIN
     RETURN jsonb_build_object('ok', false, 'message', 'ទិន្នន័យសំណើ Day Off មិនគ្រប់គ្រាន់ទេ។');
   END IF;
 
-  IF v_target_emp <> p_actor_emp_id AND NOT public.app_actor_has_permission(
+  IF v_target_emp <> btrim(p_actor_emp_id) AND NOT public.app_actor_has_permission(
     p_actor_emp_id, p_actor_device_id, ARRAY['admin', 'manager'], 'dayoff_manage', NULL
   ) THEN
     RETURN jsonb_build_object('ok', false, 'message', 'អ្នកមិនមានសិទ្ធិផ្ញើសំណើ Day Off ជំនួសបុគ្គលិកផ្សេងទេ។');
@@ -2814,7 +2814,7 @@ BEGIN
     RETURN jsonb_build_object('ok', false, 'message', 'Missing requester_emp_id.');
   END IF;
 
-  IF v_req_emp <> p_actor_emp_id AND NOT public.app_actor_has_permission(
+  IF v_req_emp <> btrim(p_actor_emp_id) AND NOT public.app_actor_has_permission(
     p_actor_emp_id, p_actor_device_id, ARRAY['admin', 'manager'], 'dayoff_manage', NULL
   ) THEN
     RETURN jsonb_build_object('ok', false, 'message', 'អ្នកមិនមានសិទ្ធិដាក់សំណើប្តូរវេនជំនួសបុគ្គលិកផ្សេងទេ។');
@@ -2969,6 +2969,8 @@ DECLARE
   v_emp_weekly jsonb;
   v_flex_cfg jsonb;
   v_is_flexible boolean := false;
+  v_has_custom_weekly boolean := false;
+  v_day_cfg jsonb;
   v_grace_min integer := 5;
   v_day_slots jsonb;
   v_slot jsonb;
@@ -2995,14 +2997,14 @@ BEGIN
 
   SELECT * INTO v_actor_emp FROM public.employees WHERE emp_id = btrim(p_actor_emp_id) LIMIT 1;
 
-  IF v_target_emp <> p_actor_emp_id AND NOT v_can_manual THEN
+  IF v_target_emp <> btrim(p_actor_emp_id) AND NOT v_can_manual THEN
     RETURN jsonb_build_object('ok', false, 'message', 'អ្នកមិនមានសិទ្ធិស្កេនវត្តមានជំនួសបុគ្គលិកផ្សេងទេ។');
   END IF;
 
   IF EXISTS (
     SELECT 1 FROM public.employees
     WHERE emp_id = v_target_emp
-      AND lower(coalesce(role, 'staff')) = 'admin'
+      AND lower(btrim(coalesce(role, 'staff'))) = 'admin'
   ) THEN
     RETURN jsonb_build_object(
       'ok', false,
@@ -3122,6 +3124,9 @@ BEGIN
 
   v_grace_min := greatest(0, least(120, coalesce((v_shift_cfg->>'graceMinutes')::integer, 5)));
   v_emp_weekly := v_weekly_map -> v_target_emp;
+  v_flex_cfg := CASE WHEN v_emp_weekly IS NOT NULL THEN v_emp_weekly -> 'flexibleShift' ELSE NULL END;
+  v_is_flexible := (v_flex_cfg IS NOT NULL AND coalesce((v_flex_cfg->>'enabled')::boolean, false));
+  v_has_custom_weekly := (NOT v_is_flexible AND v_emp_weekly IS NOT NULL AND coalesce((v_emp_weekly->>'enabled')::boolean, false));
   v_dow_key := CASE extract(dow FROM v_pp_ts)::integer
     WHEN 0 THEN 'sun'
     WHEN 1 THEN 'mon'
@@ -3131,6 +3136,7 @@ BEGIN
     WHEN 5 THEN 'fri'
     ELSE 'sat'
   END;
+  v_day_cfg := CASE WHEN v_emp_weekly IS NOT NULL THEN v_emp_weekly -> 'days' -> v_dow_key ELSE NULL END;
 
   IF p_mode = 'check_in' THEN
     IF v_shift_id !~ '^shift[1-9][0-9]*$' THEN
@@ -3196,6 +3202,20 @@ BEGIN
 
       IF v_dayoff_override_mode = 'off' THEN
         RETURN jsonb_build_object('ok', false, 'message', 'ថ្ងៃនេះត្រូវបានកំណត់ជាថ្ងៃឈប់សម្រាក (Day Off) របស់អ្នក — មិនអាច Check-In បានទេ។');
+      ELSIF v_is_flexible THEN
+        IF v_dayoff_override_mode IS DISTINCT FROM 'work'
+           AND NOT coalesce((v_day_cfg->>'isWorkingDay')::boolean, false) THEN
+          RETURN jsonb_build_object('ok', false, 'message', 'ថ្ងៃនេះជាថ្ងៃឈប់សម្រាកតាមកាលវិភាគម៉ោងបត់បែន — មិនអាច Check-In បានទេ។');
+        END IF;
+      ELSIF v_has_custom_weekly THEN
+        IF v_dayoff_override_mode IS DISTINCT FROM 'work'
+           AND (
+             v_day_cfg IS NULL
+             OR NOT coalesce((v_day_cfg->>'isWorkingDay')::boolean, false)
+             OR jsonb_array_length(coalesce(v_day_cfg->'shifts', '[]'::jsonb)) = 0
+           ) THEN
+          RETURN jsonb_build_object('ok', false, 'message', 'ថ្ងៃនេះជាថ្ងៃឈប់សម្រាកតាមកាលវិភាគប្រចាំសប្តាហ៍ — មិនអាច Check-In បានទេ។');
+        END IF;
       ELSIF v_dayoff_override_mode IS NULL AND (v_dayoff_weekly ? v_target_emp) THEN
         BEGIN
           IF nullif(btrim(v_dayoff_weekly->>v_target_emp), '') IS NOT NULL
@@ -3207,27 +3227,29 @@ BEGIN
         END;
       END IF;
 
-      IF v_emp_weekly IS NOT NULL AND coalesce((v_emp_weekly->>'enabled')::boolean, false) THEN
-        IF v_emp_weekly ? 'graceMinutes' AND nullif(v_emp_weekly->>'graceMinutes', '') IS NOT NULL THEN
-          v_grace_min := greatest(0, least(120, (v_emp_weekly->>'graceMinutes')::integer));
-        END IF;
+      IF (v_is_flexible OR v_has_custom_weekly)
+         AND (v_emp_weekly ? 'graceMinutes')
+         AND nullif(btrim(v_emp_weekly->>'graceMinutes'), '') IS NOT NULL THEN
+        BEGIN
+          v_grace_min := greatest(0, least(120, btrim(v_emp_weekly->>'graceMinutes')::integer));
+        EXCEPTION WHEN others THEN
+          NULL;
+        END;
+      END IF;
 
-        v_flex_cfg := v_emp_weekly -> 'flexibleShift';
-        IF v_flex_cfg IS NOT NULL AND coalesce((v_flex_cfg->>'enabled')::boolean, false) THEN
-          v_is_flexible := true;
-          v_scheduled_start := coalesce(nullif(btrim(v_flex_cfg->>'coreStartTime'), ''), v_scheduled_start, '10:00');
-          v_scheduled_end := coalesce(nullif(btrim(v_flex_cfg->>'coreEndTime'), ''), v_scheduled_end, '15:00');
-        ELSE
-          v_day_slots := v_emp_weekly -> 'days' -> v_dow_key -> 'shifts';
-          IF v_day_slots IS NOT NULL AND jsonb_typeof(v_day_slots) = 'array' THEN
-            FOR v_slot IN SELECT value FROM jsonb_array_elements(v_day_slots) LOOP
-              IF lower(coalesce(v_slot->>'id', '')) = v_shift_id THEN
-                v_scheduled_start := coalesce(nullif(btrim(v_slot->>'startTime'), ''), v_scheduled_start);
-                v_scheduled_end := coalesce(nullif(btrim(v_slot->>'endTime'), ''), v_scheduled_end);
-                EXIT;
-              END IF;
-            END LOOP;
-          END IF;
+      IF v_is_flexible THEN
+        v_scheduled_start := coalesce(nullif(btrim(v_flex_cfg->>'coreStartTime'), ''), v_scheduled_start, '10:00');
+        v_scheduled_end := coalesce(nullif(btrim(v_flex_cfg->>'coreEndTime'), ''), v_scheduled_end, '15:00');
+      ELSIF v_has_custom_weekly THEN
+        v_day_slots := v_day_cfg -> 'shifts';
+        IF v_day_slots IS NOT NULL AND jsonb_typeof(v_day_slots) = 'array' THEN
+          FOR v_slot IN SELECT value FROM jsonb_array_elements(v_day_slots) LOOP
+            IF lower(coalesce(v_slot->>'id', '')) = v_shift_id THEN
+              v_scheduled_start := coalesce(nullif(btrim(v_slot->>'startTime'), ''), v_scheduled_start);
+              v_scheduled_end := coalesce(nullif(btrim(v_slot->>'endTime'), ''), v_scheduled_end);
+              EXIT;
+            END IF;
+          END LOOP;
         END IF;
       END IF;
 
@@ -3376,7 +3398,7 @@ BEGIN
     SELECT * INTO v_open_row
     FROM public.attendance
     WHERE log_id = v_log_id
-      AND (v_can_manual OR emp_id = p_actor_emp_id)
+      AND (v_can_manual OR emp_id = btrim(p_actor_emp_id))
     LIMIT 1;
 
     IF NOT FOUND THEN
@@ -3385,7 +3407,7 @@ BEGIN
       WHERE emp_id = v_target_emp
         AND date::text = coalesce(nullif(left(btrim(p_payload->>'date'), 10), ''), v_server_date_str)
         AND check_out IS NULL
-        AND (v_can_manual OR emp_id = p_actor_emp_id)
+        AND (v_can_manual OR emp_id = btrim(p_actor_emp_id))
       ORDER BY date DESC
       LIMIT 1;
     END IF;
@@ -3425,12 +3447,10 @@ BEGIN
       END IF;
 
       v_status := coalesce(nullif(btrim(v_open_row.status), ''), 'Present');
-      IF v_emp_weekly IS NOT NULL
-         AND coalesce((v_emp_weekly->>'enabled')::boolean, false)
-         AND coalesce((v_emp_weekly->'flexibleShift'->>'enabled')::boolean, false) THEN
+      IF v_is_flexible THEN
         DECLARE
-          v_flex_req_mins integer := greatest(60, round(coalesce((v_emp_weekly->'flexibleShift'->>'requiredHoursPerDay')::double precision, 8.0) * 60.0)::integer);
-          v_flex_grace integer := greatest(0, least(120, coalesce((v_emp_weekly->>'graceMinutes')::integer, v_grace_min)));
+          v_flex_req_mins integer := greatest(60, round(coalesce(nullif(btrim(v_flex_cfg->>'requiredHoursPerDay'), '')::double precision, 8.0) * 60.0)::integer);
+          v_flex_grace integer := greatest(0, least(120, coalesce(nullif(btrim(v_emp_weekly->>'graceMinutes'), '')::integer, v_grace_min)));
           v_prior_mins integer := 0;
           v_total_day_mins integer := 0;
           v_first_late integer := 0;
@@ -3476,7 +3496,7 @@ BEGIN
       verification_method = coalesce(v_method, verification_method),
       early_leave_minutes = v_early_leave_minutes
     WHERE log_id = v_open_row.log_id
-      AND (v_can_manual OR emp_id = p_actor_emp_id)
+      AND (v_can_manual OR emp_id = btrim(p_actor_emp_id))
     RETURNING * INTO v_saved;
     GET DIAGNOSTICS v_updated = ROW_COUNT;
 
@@ -3525,7 +3545,7 @@ BEGIN
   END IF;
 
   IF p_action = 'create' THEN
-    IF v_target_emp <> p_actor_emp_id AND NOT v_can_approve THEN
+    IF v_target_emp <> btrim(p_actor_emp_id) AND NOT v_can_approve THEN
       RETURN jsonb_build_object('ok', false, 'message', 'អ្នកមិនមានសិទ្ធិដាក់ពាក្យសុំច្បាប់ជំនួសបុគ្គលិកផ្សេងទេ។');
     END IF;
 
@@ -3844,7 +3864,7 @@ BEGIN
       reviewed_at = coalesce((p_payload->>'reviewed_at')::timestamptz, now()),
       employee_comment = nullif(btrim(p_payload->>'employee_comment'), '')
     WHERE payroll_id = p_payload->>'payroll_id'
-      AND emp_id = p_actor_emp_id
+      AND emp_id = btrim(p_actor_emp_id)
       AND coalesce(sent_to_employee, false) = true
       AND coalesce(review_status, 'Pending') = 'Pending'
       AND status <> 'Finalized';

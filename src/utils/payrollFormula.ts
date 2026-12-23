@@ -134,6 +134,7 @@ export function calculateEmployeeWorkedDays(
   for (const att of attendance) {
     if (att.emp_id !== empId) continue;
     if (!att.date || att.date < fromDate || att.date > toDate) continue;
+    if (att.log_id === 'DAY-OFF' || att.status === 'On Leave') continue;
     const list = recordsByDate.get(att.date) || [];
     list.push(att);
     recordsByDate.set(att.date, list);
@@ -580,6 +581,7 @@ export function buildEmployeeDailySalaryLedger(params: {
   for (const att of attendance) {
     if (att.emp_id !== empId) continue;
     if (!att.date || att.date < monthStart || att.date > monthEnd) continue;
+    if (att.log_id === 'DAY-OFF' || att.status === 'On Leave') continue;
     const list = rawRecordsByDate.get(att.date) || [];
     list.push(att);
     rawRecordsByDate.set(att.date, list);

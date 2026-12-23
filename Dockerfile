@@ -31,6 +31,7 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 
 COPY --from=builder /app/dist ./dist
+COPY --from=builder /app/assets ./assets
 COPY --from=builder /app/server.ts ./server.ts
 COPY --from=builder /app/src/config ./src/config
 COPY --from=builder /app/src/server ./src/server
